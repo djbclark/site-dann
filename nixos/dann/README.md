@@ -198,7 +198,7 @@ ledger. The honest statement, including the split below, is the design note in t
 | Where                                    | Secret                                                                 |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
 | sops `nixos/dann/secrets/sudo-secretspec.yaml` (owner `dann`, `0400`, **plain** values) | `GITHUB_TOKEN`, `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` |
-| vault (`/var/lib/sudo-secretspec`, runtime) | `GMAIL_OAUTH_REFRESH_TOKEN` (rotates at runtime; re-auth after reinstall) |
+| vault (`/var/lib/sudo-secretspec`, runtime) | `GMAIL_OAUTH_REFRESH_TOKEN` (rotates at runtime; re-auth after reinstall; declared **optional** until one exists — see below) |
 
 Unlike the pools' `NAME=value` lines, these sops values are **bare** values: the consumer is
 `dann` reading `/run/secrets/<NAME>` directly, so the file content *is* the credential.
@@ -206,3 +206,19 @@ Unlike the pools' `NAME=value` lines, these sops values are **bare** values: the
 To seed the vault on a fresh install, add the refresh token at runtime through the broker
 (`sudo-secretspec source-add` / `source-set` with a `--reason`); the committed
 `secretspec-manifest.toml` is declarations only, never values.
+
+**The refresh token is declared `required = false` until one exists (2026-10-31), and that is a
+deliberate, reversible weakening.** The broker resolves the whole profile before starting a child,
+so a single unset required secret refuses every `run` — on this host, `broker: Secret
+'GMAIL_OAUTH_REFRESH_TOKEN' is required but not set` for commands that never touch Gmail. A token
+cannot exist until someone completes Google's OAuth consent for technoeuphora@gmail.com in a
+browser, which the entity cannot do headlessly, so the gap is open-ended. Two consequences to hold
+in mind rather than discover:
+
+- **The gap no longer announces itself.** `sudo-secretspec check` passes without the token, so
+  nothing on the host reports it. `secretspec-manifest.toml` carries the marker comment; flip
+  `required` back to `true` in the same change that starts consuming Gmail.
+- **The table above is the repo; the broker reads the vault.** The runtime
+  `/var/lib/sudo-secretspec/secretspec.toml` is never overwritten after seeding, so a changed
+  requirement reaches the host only when it is mirrored there by hand — until then
+  `sudo-secretspec template-check --reason ...` reports the drift, by design.
