@@ -1,6 +1,6 @@
 # The keeper's daily marker read
 
-One command, twenty-two assertions, one exit status:
+One command, twenty-three assertions, one exit status:
 
 ```bash
 <site-dann>/nixos/dann/keeper-marker-read.py            # --fetch to refresh deploy-dann first
@@ -41,14 +41,15 @@ timer was created** — this folds into the read the keeper already performs.
 | 12 | The host checkout is **clean** (`status --porcelain` empty), **nothing is unpushed** (`ahead == 0`), and the branch line has not diverged; being behind is normal and only reported | `git status --porcelain[=-v1]` + `git rev-list --left-right --count` |
 | 13 | The `eve-wake` watcher's last pass exited 0 | `~/.local/state/eve-wake/last.run` |
 | 14 | `eve-wake.timer` is active | `systemctl --user is-active eve-wake.timer` |
-| 15 | The only public listener port is 22 | `ss -tulpnH` |
-| 16 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
-| 17–18 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
-| 19 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
-| 20–21 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
-| 22 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
+| 15 | The only **wildcard-bound** TCP port is 22 (tailnet- and loopback-bound sockets are not public) | `ss -tlnH`, address column filtered to `0.0.0.0`/`[::]`/`*` |
+| 16 | No filter rule ACCEPTs UDP 41641, i.e. no direct-WireGuard **inbound** | `iptables -S \| grep -c -- '--dport 41641'` |
+| 17 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
+| 18–19 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
+| 20 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
+| 21–22 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
+| 23 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 
-Item 22 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
+Item 23 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read
 `2026-12-01` where the install-time value was `2026-11-24`, which is the only evidence the API
 offers that automatic renewal actually happened.
@@ -89,6 +90,15 @@ normal state between pushes. That version printed a red line after every push, a
 on normal state teaches its reader to ignore it. It now fails on a **dirty tree** or **`ahead > 0`** (a
 host commit nobody pushed) and merely reports `behind`. A failed fetch stays its own FAIL, because that
 fetch is what the mirror timer needs in order to push.
+
+**Why item 15 says "wildcard-bound", and why item 16 exists (both 2026-11-29).** The old assertion counted
+every listening socket, so once Tailscale was up it failed on sockets bound to `100.98.49.31%tailscale0` and
+`[::]` loopback-side ports — none of them reachable from the internet. Tightening it to wildcard-bound TCP
+alone then exposed the real gap the previous *report* had missed: `nixos-fw` had no 41641 rule, but
+tailscaled's own `ts-input` chain is jumped **before** `nixos-fw` and ACCEPTed UDP 41641. So "no public UDP"
+is now asserted from the filter rules (item 16) rather than inferred from the socket list. Current ruling
+(Dann 8, 2026-11-29): this state *is* the target — no inbound 41641, outbound-initiated direct paths still
+form, DERP as fallback; relay-only is explicitly not wanted.
 
 ## What it deliberately does not do
 
