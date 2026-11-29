@@ -94,6 +94,20 @@
   services.tailscale.enable = true;
   networking.firewall.trustedInterfaces = [ "tailscale0" ];
 
+  # ...and tailscaled's OWN firewall chain has to go, or that UDP line above is decoration.
+  #
+  # Found 2026-11-29, correcting an earlier claim in this file's story: tailscaled installs `ts-input`,
+  # jumps it FIRST in INPUT (`-A INPUT -j ts-input` ahead of `-A INPUT -j nixos-fw`) and that chain
+  # contains `-A ts-input -p udp -m udp --dport 41641 -j ACCEPT`. So with netfilter mode on, the ruling
+  # "direct WireGuard OFF" was false on the wire even though `networking.firewall.allowedUDPPorts` was
+  # empty and `nixos-fw` had no 41641 rule: the ACCEPT came from a chain nobody in this repo wrote.
+  #
+  # `--netfilter-mode=off` removes ts-input/ts-forward, so the ONLY filter left is `nixos-fw`, which
+  # admits tailnet ssh through the trusted interface above and refuses 41641. What is given up: the
+  # automatic DROP of 100.64.0.0/10 arriving on non-tailnet interfaces (anti-spoofing), irrelevant on a
+  # host that advertises no routes and forwards nothing.
+  services.tailscale.extraDaemonFlags = [ "--netfilter-mode=off" ];
+
   # The MAC is recorded because a rebuilt host keeps it, and it is the stable identifier if the
   # interface name ever changes: fa:16:3e:85:99:96.
 
