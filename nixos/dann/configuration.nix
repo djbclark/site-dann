@@ -117,6 +117,20 @@
   # bigmac` reports `via <ip>:41641`, not DERP. Closing inbound 41641 is not the same as forcing relays.
   services.tailscale.extraUpFlags = [ "--netfilter-mode=off" ];
 
+  # MagicDNS ON, because without it `*.ts.net` resolves to the WRONG place and hangs instead of failing.
+  # Measured on this host 2026-11-29 before the change, `getent ahosts
+  # bigmac.greyhound-sidemirror.ts.net` returned Tailscale **Funnel**'s public addresses —
+  # 2607:f740:f::b31 / 2607:f740:f::67 and, worse, 209.177.145.192 / 209.177.145.97 — and never
+  # 100.113.53.87. Port 7263 is not open on any of those, so a client hangs looking legitimate rather
+  # than failing fast. That is the hazard: it resolves, to the wrong place.
+  #
+  # `tailscale set --accept-dns=true` puts 100.100.100.100 in resolv.conf via openresolv (the manager this
+  # host already uses), so `*.ts.net` resolves to tailnet addresses while the declarative upstreams
+  # (9.9.9.9, 2620:fe::fe) stay as the resolvers for everything else — tailscaled forwards anything it is
+  # not authoritative for. `extraSetFlags` is the option that exists; `extraSet` does not, and
+  # `--accept-dns` is a `tailscale set`/`up` flag, never a `tailscaled` one (the 2026-11-29 outage).
+  services.tailscale.extraSetFlags = [ "--accept-dns=true" ];
+
   # The MAC is recorded because a rebuilt host keeps it, and it is the stable identifier if the
   # interface name ever changes: fa:16:3e:85:99:96.
 
