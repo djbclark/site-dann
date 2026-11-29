@@ -82,10 +82,17 @@
   # is advertised: no exit node, no subnet routes, and `--accept-routes`/`--accept-dns` stay off, so the
   # host's own resolvers (set above) are untouched and the tailnet cannot pull traffic through here.
   #
-  # The NixOS module adds `tailscale0` to `networking.firewall.trustedInterfaces`, so tailnet peers can
-  # reach sshd without opening anything to the public internet; the 22 above remains the only
-  # public listener.
+  # djbclark's ruling 2026-11-28: **ssh over the tailnet ON, direct WireGuard OFF.** `tailscale0` is a
+  # trusted interface, so tailnet peers reach sshd on `dann` the same way they do on every other host —
+  # and the public surface is unchanged, because the only `allowedTCPPorts` entry is still 22 and that
+  # rule is not what admits a tailnet peer.
+  #
+  # Deliberately NOT added: `allowedUDPPorts = [ 41641 ]`. tailscaled binds that UDP port, but the
+  # firewall drops it, so connections ride DERP relays. That is the intent, not an oversight: inbound
+  # ssh over the tailnet and outbound DERP are two independent paths, and neither opens a public UDP
+  # port. (Add the line only if a ruling wants direct WireGuard, and know it is new public exposure.)
   services.tailscale.enable = true;
+  networking.firewall.trustedInterfaces = [ "tailscale0" ];
 
   # The MAC is recorded because a rebuilt host keeps it, and it is the stable identifier if the
   # interface name ever changes: fa:16:3e:85:99:96.
