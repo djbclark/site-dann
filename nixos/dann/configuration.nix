@@ -76,6 +76,17 @@
     firewall.allowedTCPPorts = [ 22 ];
   };
 
+  # ── Tailscale: the tailnet path to this host, so a wake leg does not need the Mac ────────────
+  # Approved by djbclark 2026-11-28 (D1.9 Option 2): expose bigmac's Paseo daemon on Tailscale with an
+  # ACL that admits dann.dclark.us. This half is only the prerequisite — joining the tailnet. Nothing
+  # is advertised: no exit node, no subnet routes, and `--accept-routes`/`--accept-dns` stay off, so the
+  # host's own resolvers (set above) are untouched and the tailnet cannot pull traffic through here.
+  #
+  # The NixOS module adds `tailscale0` to `networking.firewall.trustedInterfaces`, so tailnet peers can
+  # reach sshd without opening anything to the public internet; the 22 above remains the only
+  # public listener.
+  services.tailscale.enable = true;
+
   # The MAC is recorded because a rebuilt host keeps it, and it is the stable identifier if the
   # interface name ever changes: fa:16:3e:85:99:96.
 
