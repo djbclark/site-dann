@@ -35,7 +35,23 @@
     # Paseo: the agent daemon, loopback-bound and published on the tailnet only. Phase A of
     # docs/entity-home/GOAL_thought-threads-on-the-host.md — no seat is defined here.
     ./paseo.nix
+    # Off-host encrypted copies (phased 3-2-1, Phase A): two restic repositories on this host's disk,
+    # one per scope, an independent copy of each pulled to `defeat`, plus the weekly restore drill.
+    # **APPEND-ONLY NOT ENFORCED** — `defeat` stores files and nothing there can refuse a rewrite;
+    # read the header of backup.nix before changing anything here. Imported and ARMED
+    # (`dann.backup.enable = true` below) 2026-11-29, after djbclark's ruling and with the
+    # freshness assertion landing in the same commit — the commissioning list at the top of
+    # backup.nix is the order it was armed in.
+    ./backup.nix
   ];
+
+  # ── Off-host copies ─────────────────────────────────────────────────────────────────
+  # Armed 2026-11-29. The two passwords live in sops (`secrets/backup.yaml`), generated off this
+  # host and escrowed with djbclark before they were used; `initialize = false` and
+  # `pruneOpts = [ ]` are the invariant, and the repositories are created by hand, once, with
+  # `restic init` — never by a unit. The keeper's daily read asserts each `<tag>.last` is fresh and
+  # its `<tag>.exit` is 0, so "the copy has not run since yesterday" cannot look like "all fine".
+  dann.backup.enable = true;
 
   # ── Filesystems ──────────────────────────────────────────────────────────────────────
   # DISKO OWNS THESE. It derives `fileSystems."/"` from the layout in nixos/dann/disko.nix

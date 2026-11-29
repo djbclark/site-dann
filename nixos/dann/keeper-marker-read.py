@@ -71,6 +71,14 @@ echo "udp_41641_accepted=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport
 echo "fw_ssh=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 22 -j nixos-fw-accept')"
 echo "eve_wake=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/eve-wake/last.run 2>/dev/null | tr '\n' ' ')"
 echo "eve_timer=$(systemctl --user is-active eve-wake.timer 2>/dev/null)"
+# The off-host copies' published markers (the backup module's `marker.sh`). `<tag>.last` is written
+# ONLY on a successful run and is deliberately not blanked by a later failed attempt, so
+# "fresh and last exit 0" is the only honest green; the pair is what makes "has not run since
+# yesterday" distinguishable from "everything is fine".
+for tag in continuity vault; do
+  echo "backup_${tag}_last=$(cat /var/lib/dann-backup/${tag}.last 2>/dev/null)"
+  echo "backup_${tag}_exit=$(cat /var/lib/dann-backup/${tag}.exit 2>/dev/null)"
+done
 echo "fw_default_refuse=$(sudo -n iptables -S 2>/dev/null | grep -c -- '-A nixos-fw -j nixos-fw-log-refuse')"
 """
 
@@ -94,6 +102,28 @@ def read_host(host: str) -> dict[str, str]:
             k, _, v = line.partition("=")
             facts[k] = v
     return facts
+
+
+# The off-host copies run daily (04:00 and 05:00 UTC on the host) with up to an hour of jitter and a
+# bounded retry. 26 h is one window of grace on top of that, and it is a named constant so the
+# assertion's label is measured by the same number it prints.
+BACKUP_FRESH_HOURS = 26.0
+
+
+def age_hours(stamp: str) -> float | None:
+    """Age in hours of an ISO-8601 `...Z` timestamp, or None if it is absent or unparseable.
+
+    None is not "old" and not "fresh": the caller must treat it as unknown, because a stamp this
+    function could not read would otherwise pass a `< N` comparison as if it were zero.
+    """
+    stamp = (stamp or "").strip()
+    if not stamp:
+        return None
+    try:
+        when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - when).total_seconds() / 3600.0
 
 
 # Runs ON THE HOST through `sudo-secretspec run`, so the credential values exist only in that child's
@@ -372,6 +402,23 @@ def main() -> int:
             )
         else:
             check(False, "OVH: renewal state readable", "call failed")
+
+    # ── the off-host copies, and why these two assertions are worth more than the rest ──────────
+    # Dann 9's instruction, 2026-11-29: the freshness assertion "rides in the same commit that arms
+    # them", because a green read over a backup that never ran is a worse lie than a missing backup
+    # — it looks like evidence. A `.last` only advances on success, and the timer is daily, so the
+    # threshold is 26 h: one window of grace for a slow retry, and nothing beyond it.
+    for tag, calendar in (("continuity", "04:00"), ("vault", "05:00")):
+        last = f.get(f"backup_{tag}_last", "").strip()
+        last_exit = f.get(f"backup_{tag}_exit", "").strip()
+        age = age_hours(last)
+        check(
+            last_exit == "0" and age is not None and age < BACKUP_FRESH_HOURS,
+            f"off-host copy: {tag} last success fresh (<{BACKUP_FRESH_HOURS:g}h) and exit 0",
+            f"last={last or 'never'}"
+            f" age={f'{age:.1f}h' if age is not None else 'unknown'}"
+            f" exit={last_exit or 'none'} (daily at {calendar}Z)",
+        )
 
     failed = [c for c in checks if not c[0]]
     if not args.quiet or failed:

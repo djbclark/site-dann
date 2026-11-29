@@ -119,6 +119,55 @@ what each assertion means and why it is not a host-side timer.
 <site-dann>/nixos/dann/keeper-marker-read.py --fetch
 ```
 
+## Off-host copies (`backup.nix`) — **armed 2026-11-29**, append-only NOT enforced
+
+[`backup.nix`](backup.nix) adds the second copy that the host did not have before. **It is a second
+copy, not an append-only repository:** `defeat` stores files and runs no service, so nothing there can
+refuse a rewrite from this host, and the design's `rest-server --append-only` invariant moves to the
+NixOS + Incus rebuild. What it does guarantee is that the client never prunes, never initialises and never
+deletes, and that the pull on `defeat` uses `--ignore-existing` with no `--delete` — so damage here cannot
+travel over a good copy there. OVH's
+`automatedBackup` is `rotation: 1` on the same provider, so the only off-host recovery point is
+24 hours old at best; the module adds one `restic` repository per scope — a local path on this host,
+with an independent copy pulled to `defeat` (`dann-continuity` for entity continuity, `dann-vault` for
+the runtime credential vault), a bounded retry, and a weekly **restore drill**. The requirement and the
+exact paths are in
+[`docs/off-host-backup/client-dann.md`](https://github.com/frdminc/techno-euphora/blob/main/docs/off-host-backup/client-dann.md).
+
+**It is armed: `dann.backup.enable = true` in `configuration.nix`.** The order it was armed in is the
+commissioning list at the top of [`backup.nix`](backup.nix), and undoing one step of it silently is how
+a host ends up half-armed — in particular the two **encryption passwords are escrowed with djbclark
+(the operator) before they were used**, in his own password manager rather than on either machine,
+because a repository whose only key lived here would be lost in the same incident as the data. The
+passwords live in `secrets/backup.yaml` (sops: this host's age key **and** the operator's break-glass
+key), never in plaintext in the repo, and `restic init` was run by hand once with
+`--password-file /run/secrets/…` so no value ever reached a command line.
+
+Three properties are deliberate and must not be "simplified":
+
+1. **Append-only.** `initialize = false` and `pruneOpts = [ ]` everywhere; `restic forget --prune`
+   runs only off-host, with a credential that does not exist on this machine.
+2. **Staged, never copied.** Every SQLite source is snapshotted with
+   `sqlite3 -readonly … .backup` into a fresh `0700` tmpfs directory, hashed, and the directory is
+   wiped in `ExecStopPost` — success, failure or interruption.
+3. **A push is not a restore.** The weekly drill restores the latest snapshot's staged payload,
+   compares each file against the SHA-256 published at backup time (**outside** the snapshot, in
+   `/var/lib/dann-backup/<tag>.manifest`), checks every database with `PRAGMA integrity_check`, and
+   writes a non-zero `verify.exit` when any of that fails. The markers are what
+   `fleet-watch dann` alerts on; a green push alone never advances them.
+
+What is still open after this module is armed: **the operator's escrow copy** (he holds the two
+passwords in his password manager; the values are unreadable without either his manager or this host's
+age key), and the second target — the 3-box NixOS + Incus rebuild makes "two independent targets" the
+normal case, which is a second entry in `repositories`, not a rewrite. The freshness assertion the
+module's own list asked for is in `keeper-marker-read.py` (assertions 25 and 26): each `<tag>.last` must
+be under 26 hours old and its `<tag>.exit` zero, so a copy that stopped running cannot read as green.
+
+```bash
+# what the last run of each job said, without logging in as root
+ssh dann 'cat /var/lib/dann-backup/{continuity,vault}.last /var/lib/dann-backup/{continuity,vault}.exit'
+```
+
 ## Verifying the pools
 
 [`verify-pools.sh`](verify-pools.sh) checks, for each pool: the credential is present and
