@@ -119,6 +119,43 @@ what each assertion means and why it is not a host-side timer.
 <site-dann>/nixos/dann/keeper-marker-read.py --fetch
 ```
 
+## Off-host backups (`backup.nix`) — off by default
+
+[`backup.nix`](backup.nix) adds the second copy that the host does not have today. OVH's
+`automatedBackup` is `rotation: 1` on the same provider, so the only off-host recovery point is
+24 hours old at best; the module adds one append-only `restic` repository per scope on `defeat`
+(`dann-continuity` for entity continuity, `dann-vault` for the runtime credential vault), a bounded
+retry, and a weekly **restore drill**. The requirement and the exact paths are in
+[`docs/off-host-backup/client-dann.md`](https://github.com/frdminc/techno-euphora/blob/main/docs/off-host-backup/client-dann.md).
+
+**It is imported but disabled.** `dann.backup.enable` defaults to `false`, and turning it on is one
+commit that also creates the sops file, adds the four names to `sops_report`, bumps
+`EXPECTED_BASE_CHECKS` and lists `backup.nix` in `secrets-drift.yml` — the list is at the top of
+[`backup.nix`](backup.nix), in order, because a half-armed backup is worse than none.
+
+Three properties are deliberate and must not be "simplified":
+
+1. **Append-only.** `initialize = false` and `pruneOpts = [ ]` everywhere; `restic forget --prune`
+   runs only off-host, with a credential that does not exist on this machine.
+2. **Staged, never copied.** Every SQLite source is snapshotted with
+   `sqlite3 -readonly … .backup` into a fresh `0700` tmpfs directory, hashed, and the directory is
+   wiped in `ExecStopPost` — success, failure or interruption.
+3. **A push is not a restore.** The weekly drill restores the latest snapshot's staged payload,
+   compares each file against the SHA-256 published at backup time (**outside** the snapshot, in
+   `/var/lib/dann-backup/<tag>.manifest`), checks every database with `PRAGMA integrity_check`, and
+   writes a non-zero `verify.exit` when any of that fails. The markers are what
+   `fleet-watch dann` alerts on; a green push alone never advances them.
+
+What is still open after this module lands: the target itself (`defeat` — two `restic init`s, the
+`--append-only` server, two scoped credentials, the operator's four confirmations; issue
+[`site-djbclark#324`](https://github.com/djbclark/site-djbclark/issues/324)), and a freshness
+assertion in the keeper's daily read, which belongs in the same change that enables the timers.
+
+```bash
+# what the last run of each job said, without logging in as root
+ssh dann 'cat /var/lib/dann-backup/{continuity,vault}.last /var/lib/dann-backup/{continuity,vault}.exit'
+```
+
 ## Verifying the pools
 
 [`verify-pools.sh`](verify-pools.sh) checks, for each pool: the credential is present and

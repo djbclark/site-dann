@@ -35,6 +35,12 @@
     # Paseo: the agent daemon, loopback-bound and published on the tailnet only. Phase A of
     # docs/entity-home/GOAL_thought-threads-on-the-host.md — no seat is defined here.
     ./paseo.nix
+    # Off-host encrypted backups (phased 3-2-1, Phase A): two append-only restic repositories on
+    # `defeat`, one per scope, plus the weekly restore drill. Imported but **disabled**
+    # (`dann.backup.enable = false` by default) so the module is reviewable and the option exists
+    # without arming a target that does not exist yet — read the commissioning list at the top of
+    # backup.nix before flipping it.
+    ./backup.nix
   ];
 
   # ── Filesystems ──────────────────────────────────────────────────────────────────────

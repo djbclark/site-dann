@@ -1,0 +1,495 @@
+# backup.nix — off-host encrypted backups for `dann.dclark.us` (phased 3-2-1, Phase A).
+#
+# Implements `docs/off-host-backup/client-dann.md` (techno-euphora) and the design at
+# `docs/off-host-backup-design.md` (site-dann, branch `docs/off-host-backup-design`). Read those
+# before changing anything here; this header records only the decisions that are easy to undo by
+# accident.
+#
+# WHY THIS EXISTS. The host's only backup today is OVH `automatedBackup`, `rotation: 1` — one
+# 24-hour restore point on the same provider, asserted every day by `keeper-marker-read.py` rather
+# than hidden. That is the cliff: silent corruption, a deletion noticed after a day, or an OVH
+# account failure is unrecoverable. This module adds an off-host repository per scope.
+#
+# THE INVARIANT THAT SHAPES EVERY LINE: **the remote is append-only.** `dann` may append and read;
+# it may never delete, overwrite or prune. So:
+#   * `pruneOpts = [ ]` and `initialize = false` on every entry here, deliberately, not by omission;
+#   * retention (`--keep-daily 14 --keep-weekly 8 --keep-monthly 6`) runs **off-host** with an
+#     administrative credential that does not exist on this machine;
+#   * nothing in this file can run `forget` or `prune`.
+#
+# WHY `repositories` IS AN ATTRSET AND NOT TWO HARD-CODED UNITS. The operator's plan is NixOS + Incus
+# on `dann` with two more machines (`HA-THREE-BOXES` in the lead's ledger). "Push to two independent
+# targets" then becomes the normal case, and so does "a second host". Adding a target is therefore a
+# second *entry* with its own repository URL, tag, timer and secret names — never a rewrite, and never
+# a second copy of this logic. Everything below is derived per entry.
+#
+# WHY THE SECRETS ARE `sops` AND NOT THE `sudo-secretspec` VAULT. The vault holds what the entity
+# mutates at runtime (`secretspec-manifest.toml` says so in its own header); a restic password is
+# static configuration, and two mutable copies of it would drift. `secrets/backup.yaml` is the single
+# source, rendered by sops-nix to `/run/secrets` at activation, `0400 root`.
+#
+# COMMISSIONING IS NOT DONE AND THIS MODULE IS OFF BY DEFAULT (`enable = false`). Turning it on is
+# ONE commit that also does four other things, in this order — the host must never end up with a
+# half-armed backup:
+#
+#   1. `defeat` exists: both repositories created with `restic init` **there**, the `rest-server`
+#      running `--append-only`, and the two scoped HTTP credentials minted (issue #324's answers).
+#   2. `nixos/dann/secrets/backup.yaml` exists and carries all four names below, generated **off this
+#      host** and stored in djbclark's off-host secret store first — a restic password that lives only
+#      on the machine being backed up makes the off-host backup undecryptable when that machine dies.
+#   3. `sops_report()` in `verify-pools.sh` lists the four names and `EXPECTED_BASE_CHECKS` goes 20 → 24,
+#      so the daily check proves decryption of every one on every activation.
+#   4. `.github/workflows/secrets-drift.yml` names `nixos/dann/backup.nix` in its module list, so the
+#      guard watches this file like it watches `hermes.nix`, `sudo-secretspec.nix` and `eve-wake.nix`.
+#      (Not done in advance on purpose: the guard compares *declared* names against `sops_report`, so
+#      listing this file before step 3 would fail CI, and adding the names before step 2 would turn the
+#      daily read red for secrets that do not exist yet.)
+#   5. `dann.backup.enable = true;` in `configuration.nix`, promoted to `deploy-dann`, then the first
+#      run watched by hand — `systemctl start restic-backups-dann-continuity` — before the timer is
+#      trusted. A timer that fires at 04:00 on a target nobody has tested is how a backup becomes a
+#      quiet lie.
+#
+# Deliberate deviation from the design's §6 sketch: the sketch pointed `environmentFile` at a file
+# materialised by `backupPrepareCommand`. systemd loads `EnvironmentFile` *before* any `Exec*`, so a
+# file written by the prepare hook cannot supply that unit's own environment; the sketch's ordering
+# does not work. Here the HTTP credential reaches restic through a sops **template** (rendered at
+# activation, `0400 root`), which needs no runtime ordering, and the encryption password through
+# `passwordFile` pointing straight at the sops secret. Secret bytes still never touch the Nix store,
+# the command line, the journal or the repository URL.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.dann.backup;
+  inherit (lib) mkEnableOption mkIf mkOption types;
+
+  # Names in one place: the sops secrets, the tags and the unit names are all derived from the
+  # entries, so a second repository needs no edits outside `repositories`.
+  upper = name: lib.toUpper name;
+
+  # The staged payload, one directory per repository, on tmpfs — never on the disk it came from.
+  stagePath = name: "${cfg.stageRoot}/${name}";
+
+  # The spec is data, not shell: the same `stage.sh` and `verify.py` read it for both scopes, and it
+  # is what the weekly drill checks the restored bytes against.
+  specText = repo:
+    let
+      db = d: "db ${d.source} ${d.name} ${if d.optional then "optional" else "required"}";
+      file = f: "file ${f.source} ${f.name} required";
+      utf8 = n: "utf8 ${n}";
+    in
+    lib.concatLines (
+      lib.optional (repo.databases != [ ] || repo.files != [ ] || repo.utf8 != [ ])
+        "# staged payload for tag '${repo.tag}'"
+      ++ map db repo.databases
+      ++ map file repo.files
+      ++ map utf8 repo.utf8
+    );
+
+  specFile = repo: pkgs.writeText "dann-backup-${repo.tag}.spec" (specText repo);
+
+  stageScript = pkgs.writeShellApplication {
+    name = "dann-backup-stage";
+    runtimeInputs = [ pkgs.coreutils pkgs.sqlite pkgs.gnugrep ];
+    text = builtins.readFile ./backup/stage.sh;
+  };
+
+  markerScript = pkgs.writeShellApplication {
+    name = "dann-backup-marker";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = builtins.readFile ./backup/marker.sh;
+  };
+
+  retryScript = pkgs.writeShellApplication {
+    name = "dann-backup-retry";
+    runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
+    text = builtins.readFile ./backup/retry.sh;
+  };
+
+  verifyScript = pkgs.writeShellApplication {
+    name = "dann-backup-verify";
+    runtimeInputs = [ pkgs.restic pkgs.coreutils pkgs.sqlite pkgs.python3 ];
+    text = ''
+      exec ${pkgs.python3}/bin/python3 ${./backup/verify.py} "$@"
+    '';
+  };
+
+  # Each entry owns exactly two sops names, both derived: two repositories must never share an
+  # encryption password (§2 of the design) and a rename must not quietly keep the old secret.
+  secretsFor = repo: [ repo.passwordSecret repo.appendSecret ];
+  allSecrets = lib.concatMap secretsFor (lib.attrValues cfg.repositories);
+
+  # restic's own unit name, as the nixpkgs module spells it (it keys on the attrset name).
+  unitFor = name: "restic-backups-dann-${name}";
+in
+{
+  options.dann.backup = {
+    enable = mkEnableOption ''
+      off-host encrypted backups for this host. Off by default: enabling it deploys four sops secrets,
+      two timers and a target that must already exist — see the commissioning list at the top of
+      `nixos/dann/backup.nix`
+    '';
+
+    sopsFile = mkOption {
+      type = types.path;
+      default = ./secrets/backup.yaml;
+      description = ''
+        The sops file holding every credential this module consumes. All four names are static
+        configuration, so they live here and not in the `sudo-secretspec` vault.
+      '';
+    };
+
+    stateDir = mkOption {
+      type = types.str;
+      default = "/var/lib/dann-backup";
+      description = ''
+        Where the per-repository markers live (`<tag>.last`, `.exit`, `.manifest`, `.attempts`,
+        `.verified`). Readable by `dann` over ssh so `fleet-watch dann` can alert on an overdue or
+        failed backup; never contains a secret or a file's contents.
+      '';
+    };
+
+    stageRoot = mkOption {
+      type = types.str;
+      default = "/run/dann-backup-stage";
+      description = "tmpfs root for the staged payload, one directory per repository.";
+    };
+
+    verify = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          The weekly restore drill. A successful push is not a verified restore, so this is on by
+          default whenever the module is on; turning it off is a decision worth writing down.
+        '';
+      };
+      onCalendar = mkOption {
+        type = types.str;
+        default = "Sun *-*-* 12:00:00";
+        description = "When the drill runs. The serving side prunes Sundays 12:00 defeat-local; keep these apart.";
+      };
+      readDataSubset = mkOption {
+        type = types.str;
+        default = "5";
+        description = "Percentage of pack data `restic check --read-data-subset` reads. The design fixed 5%.";
+      };
+    };
+
+    retry = {
+      maxAttempts = mkOption {
+        type = types.int;
+        default = 3;
+        description = ''
+          Attempts per UTC day for a failed backup. `Restart=on-failure` is refused for
+          `Type=oneshot`, so retries come from `dann-backup-retry.timer` instead; the cap is what
+          turns "the target is down" into a visible non-zero exit rather than a loop that hides it.
+        '';
+      };
+      interval = mkOption {
+        type = types.str;
+        default = "20min";
+        description = "How often the retry timer looks for failed jobs.";
+      };
+    };
+
+    repositories = mkOption {
+      description = ''
+        One entry per off-host repository, keyed by tag. The two defaults are the Phase A scopes from
+        `docs/off-host-backup/client-dann.md`; a second target (3-box future, or Phase B's independent
+        cloud store) is an additional entry, not a change to this module.
+      '';
+      type = types.attrsOf (types.submodule ({ name, ... }: {
+        options = {
+          repository = mkOption {
+            type = types.str;
+            description = "Full restic repository URL. Never contains a credential — see `appendSecret`.";
+          };
+          tag = mkOption {
+            type = types.str;
+            default = name;
+            description = "Tag written into every snapshot and used as the marker filename.";
+          };
+          passwordSecret = mkOption {
+            type = types.str;
+            default = "RESTIC_PASSWORD_${upper name}";
+            description = "sops name of this repository's encryption password.";
+          };
+          appendSecret = mkOption {
+            type = types.str;
+            default = "RESTIC_APPEND_${upper name}";
+            description = "sops name of the scoped append-only HTTP credential for this repository.";
+          };
+          restUsername = mkOption {
+            type = types.str;
+            default = "dann";
+            description = ''
+              The HTTP basic-auth username. Kept apart from the credential so a rotated password does
+              not change the username, and so neither ever appears in the repository URL.
+            '';
+          };
+          paths = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Live paths to back up directly, in addition to the staged payload.";
+          };
+          exclude = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = ''
+              Exclusions applied to `paths`. The defaults below are §3 of the design: the sops age key,
+              private keys, rendered `.env` files, token files and rebuildable caches must never enter
+              a repository.
+            '';
+          };
+          onCalendar = mkOption {
+            type = types.str;
+            description = "systemd calendar expression for this repository's daily run (host TZ is UTC).";
+          };
+          randomizedDelaySec = mkOption {
+            type = types.str;
+            default = "10min";
+            description = "Jitter, so two entries never start in the same second.";
+          };
+          databases = mkOption {
+            type = types.listOf (types.submodule {
+              options = {
+                source = mkOption { type = types.str; };
+                name = mkOption { type = types.str; };
+                optional = mkOption { type = types.bool; default = false; };
+              };
+            });
+            default = [ ];
+            description = "SQLite sources staged with `sqlite3 -readonly … .backup`, never copied live.";
+          };
+          files = mkOption {
+            type = types.listOf (types.submodule {
+              options = {
+                source = mkOption { type = types.str; };
+                name = mkOption { type = types.str; };
+              };
+            });
+            default = [ ];
+            description = "Single files staged as immutable copies (the drill reference among them).";
+          };
+          utf8 = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Staged names the weekly drill must find non-empty and valid UTF-8.";
+          };
+        };
+      }));
+      default = {
+        continuity = {
+          repository = "rest:https://defeat.greyhound-sidemirror.ts.net:8000/dann-continuity/";
+          onCalendar = "*-*-* 04:00:00";
+          # Entity continuity and non-secret host state. The staging directory is where the SQLite
+          # copy and the immutable drill file land; the two live paths are backed up in place.
+          paths = [
+            "/home/dann/.local/state/handoffs"
+            "/home/dann/.local/state/bigteam"
+          ];
+          exclude = [
+            "/var/lib/sops-nix/key.txt"
+            "/home/dann/.local/share/opencode/auth.json"
+            "/home/dann/.local/share/opencode/log"
+            "/home/dann/.cache"
+            "**/.ssh/**"
+            "**/.env"
+            "**/.env.*"
+          ];
+          databases = [
+            # Optional on purpose, and the only optional one: an absent OpenCode database is a host
+            # that has not run the host seat yet, not a broken backup. Its absence is recorded in the
+            # manifest, so "no database was ever backed up" stays visible.
+            { source = "/home/dann/.local/share/opencode/opencode.db"; name = "opencode.db"; optional = true; }
+          ];
+          files = [
+            # An immutable copy of the one file whose loss would be unrecoverable, so a concurrent
+            # handoff edit cannot change the bytes that are hashed and drilled.
+            {
+              source = "/home/dann/.local/state/handoffs/chains/standalone-a276/SESSION_LOG.md";
+              name = "SESSION_LOG.md";
+            }
+          ];
+          utf8 = [ "SESSION_LOG.md" ];
+        };
+
+        vault = {
+          repository = "rest:https://defeat.greyhound-sidemirror.ts.net:8000/dann-vault/";
+          onCalendar = "*-*-* 05:00:00";
+          # Runtime-mutable credentials and the hash-chained audit ledger. Staged paths only: nothing
+          # here is read live, and the vault directory itself is 0700 sudo-secretspec.
+          paths = [ ];
+          databases = [
+            { source = "/var/lib/sudo-secretspec/secrets.db"; name = "secrets.db"; }
+            { source = "/var/lib/sudo-secretspec/broker-audit.sqlite3"; name = "broker-audit.sqlite3"; }
+            { source = "/var/lib/sudo-secretspec/broker-history.sqlite3"; name = "broker-history.sqlite3"; }
+          ];
+          files = [
+            # A private copy of the declaration manifest: it is configuration, not a secret, and the
+            # declaration half of a restore is useless without it.
+            { source = "/var/lib/sudo-secretspec/secretspec.toml"; name = "secretspec.toml"; }
+          ];
+        };
+      };
+    };
+  };
+
+  config = mkIf cfg.enable (lib.mkMerge [
+    # ── credentials: declared here, owned by this module ─────────────────────────────────────────
+    {
+      sops.secrets = lib.genAttrs allSecrets (_: {
+        sopsFile = cfg.sopsFile;
+        owner = "root";
+        group = "root";
+        mode = "0400";
+      });
+
+      # The HTTP credential is the one secret restic wants in its *environment*; a template gives it
+      # one at activation, which is the only point where systemd's load order is on our side.
+      sops.templates = lib.mapAttrs' (name: repo: lib.nameValuePair "dann-backup-${name}.env" {
+        owner = "root";
+        group = "root";
+        mode = "0400";
+        content = ''
+          RESTIC_REST_USERNAME=${repo.restUsername}
+          RESTIC_REST_PASSWORD=${config.sops.placeholder."${repo.appendSecret}"}
+        '';
+      }) cfg.repositories;
+
+      systemd.tmpfiles.rules = [
+        # 0750 root:dann — the markers are the operator's only view from outside, and they hold no
+        # secret: timestamps, exit codes and SHA-256 hashes only.
+        "d ${cfg.stateDir} 0750 root dann -"
+      ];
+    }
+
+    # ── one restic job per repository, everything derived from the entry ─────────────────────────
+    {
+      services.restic.backups = lib.mapAttrs' (name: repo: lib.nameValuePair "dann-${name}" {
+      repository = repo.repository;
+      passwordFile = config.sops.secrets."${repo.passwordSecret}".path;
+      environmentFile = config.sops.templates."dann-backup-${name}.env".path;
+
+      # Initialised off-host only, pruned off-host only. Both are the append-only invariant; neither
+      # is a default that can be flipped without breaking it.
+      initialize = false;
+      pruneOpts = [ ];
+
+      paths = [ (stagePath name) ] ++ repo.paths;
+      exclude = repo.exclude;
+      extraBackupArgs = [
+        "--one-file-system"
+        "--tag=${repo.tag}"
+        # `--group-by host,tags` keeps identical-looking snapshots from two future targets in
+        # separate retention groups on the serving side.
+        "--group-by=host,tags"
+      ];
+      # System CA validation against the target's certificate; no `-o insecure-*` anywhere.
+      extraOptions = [ ];
+
+      timerConfig = {
+        OnCalendar = repo.onCalendar;
+        RandomizedDelaySec = repo.randomizedDelaySec;
+        Persistent = true;
+      };
+
+      backupPrepareCommand = ''
+        ${markerScript}/bin/dann-backup-marker start ${lib.escapeShellArg cfg.stateDir} \
+          ${lib.escapeShellArg repo.tag} ${specFile repo}
+        ${stageScript}/bin/dann-backup-stage ${lib.escapeShellArg (stagePath name)} ${specFile repo}
+      '';
+
+      # `ExecStopPost`, so it runs on success, failure and interruption alike: the manifest that the
+      # weekly drill compares against is published only when restic itself said the run was good, and
+      # the plaintext stage is removed on every path out.
+      backupCleanupCommand = ''
+        ${markerScript}/bin/dann-backup-marker finish ${lib.escapeShellArg cfg.stateDir} \
+          ${lib.escapeShellArg repo.tag} "''${EXIT_STATUS:-1}"
+        ${pkgs.coreutils}/bin/rm -rf ${lib.escapeShellArg (stagePath name)}
+      '';
+      }) cfg.repositories;
+    }
+
+    {
+      # The marker script needs to know where the stage is; it is passed by environment so the
+      # cleanup hook above can copy the manifest out before the stage is deleted.
+      #
+      # ── bounded retry: the mechanism systemd cannot give us for Type=oneshot ──────────────────
+      systemd.services = lib.mkMerge [
+        (lib.mapAttrs' (name: repo: lib.nameValuePair "restic-backups-dann-${name}" {
+          # `backupPrepareCommand` posts the start marker and stages; the only thing added here is where
+          # the cleanup hook finds the manifest, and a start limit that cannot masquerade as the alarm
+          # (retries are capped by `dann.backup.retry.maxAttempts`, not by systemd).
+          environment.DANN_BACKUP_STAGE = stagePath name;
+          unitConfig.StartLimitIntervalSec = 0;
+          unitConfig.StartLimitBurst = 0;
+        }) cfg.repositories)
+
+        {
+          dann-backup-retry = {
+            description = "Dann: bounded retry of failed off-host backups";
+            wants = [ "network-online.target" ];
+            after = [ "network-online.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              # The retry is a supervisor, not a backup: it may start units, and it holds no credential.
+            };
+            script = ''
+              exec ${retryScript}/bin/dann-backup-retry ${lib.escapeShellArg cfg.stateDir} ${toString cfg.retry.maxAttempts} \
+              ${lib.concatStringsSep " " (lib.mapAttrsToList (name: repo:
+                "${lib.escapeShellArg (unitFor name)} ${lib.escapeShellArg repo.tag}"
+              ) cfg.repositories)}
+            '';
+          };
+
+          # ── weekly "a push is not a restore" drill ───────────────────────────────────────────
+          dann-backup-verify = mkIf cfg.verify.enable {
+            description = "Dann: weekly restore drill for the off-host backups";
+            wants = [ "network-online.target" ];
+            after = [ "network-online.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              # Restores into a root-only tmpfs tree and deletes it on every exit path.
+              PrivateTmp = true;
+            };
+            script = ''
+              rc=0
+              ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: repo: ''
+                ${verifyScript}/bin/dann-backup-verify \
+                  --tag ${lib.escapeShellArg repo.tag} \
+                  --repository ${lib.escapeShellArg repo.repository} \
+                  --password-file ${config.sops.secrets."${repo.passwordSecret}".path} \
+                  --env-file ${config.sops.templates."dann-backup-${name}.env".path} \
+                  --state-dir ${lib.escapeShellArg cfg.stateDir} \
+                  --stage-path ${lib.escapeShellArg (stagePath name)} \
+                  --spec ${specFile repo} \
+                  --subset ${lib.escapeShellArg cfg.verify.readDataSubset} \
+                  --tmp-root /run || rc=1
+              '') cfg.repositories)}
+              exit $rc
+            '';
+          };
+        }
+      ];
+
+      systemd.timers.dann-backup-retry = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "10min";
+          OnUnitActiveSec = cfg.retry.interval;
+          Persistent = false; # a retry that fires at boot for yesterday's window is noise
+        };
+      };
+
+      systemd.timers.dann-backup-verify = mkIf cfg.verify.enable {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = cfg.verify.onCalendar;
+          RandomizedDelaySec = "30min";
+          Persistent = true;
+        };
+      };
+    }
+  ]);
+}
