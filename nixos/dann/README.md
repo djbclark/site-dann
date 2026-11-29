@@ -86,6 +86,26 @@ nothing; two mails produce exactly two POSTs.
 ssh dann cat ~/.local/state/eve-wake/last.run
 ```
 
+## The OAuth consent face: `docs/` is a published site
+
+`docs/index.html` and `docs/privacy.html` are **not** internal notes — they are the public pages Google
+requires before an OAuth app may leave Testing, and they are served by GitHub Pages from this repo:
+
+| Item | Value |
+| --- | --- |
+| Home page | <https://djbclark.github.io/site-dann/> |
+| Privacy policy | <https://djbclark.github.io/site-dann/privacy.html> |
+| Pages source | `master`, folder `/docs` (set 2026-11-29) |
+| Authorised domain on the OAuth client | `djbclark.github.io` |
+
+The consent screen does not publish without those two links *and* that authorised domain, so deleting or
+renaming either file silently breaks the ability to mint a token later. The privacy page carries the
+**Google API Services Limited Use** affirmation a restricted-scope app must make; that wording is load
+bearing, not decoration.
+
+Editing either file means editing a public web page. Keep them truthful and keep them narrow: one
+account, the operator's own, `gmail.readonly` only.
+
 ## The keeper's daily marker read
 
 [`keeper-marker-read.py`](keeper-marker-read.py) is the one command that asserts the host is
@@ -310,13 +330,19 @@ To seed the vault on a fresh install, add the refresh token at runtime through t
 (`sudo-secretspec source-add` / `source-set` with a `--reason`); the committed
 `secretspec-manifest.toml` is declarations only, never values.
 
-**The refresh token is declared `required = false` until one exists (2026-10-31), and that is a
-deliberate, reversible weakening.** The broker resolves the whole profile before starting a child,
+**The refresh token is declared `required = false` (2026-10-31), and that is a deliberate,
+reversible weakening. Superseded in part on 2026-11-29 — a token now exists (see the update
+below).** The broker resolves the whole profile before starting a child,
 so a single unset required secret refuses every `run` — on this host, `broker: Secret
 'GMAIL_OAUTH_REFRESH_TOKEN' is required but not set` for commands that never touch Gmail. A token
 cannot exist until someone completes Google's OAuth consent for technoeuphora@gmail.com in a
-browser, which the entity cannot do headlessly, so the gap is open-ended. Two consequences to hold
-in mind rather than discover:
+browser, which the entity cannot do headlessly, so the gap was open-ended.
+
+**Update 2026-11-29: the token exists and does not expire.** The consent ran under the operator's
+authorisation with the client in **In production**, Google returned no `refresh_token_expires_in`,
+and the value is in the vault on both machines (`len 127`, matching `sha8` on each side, served to a
+child by the host broker). `required` therefore stays `false` for the newer reason that nothing
+consumes Gmail yet, not because the credential is missing. Two consequences still worth holding:
 
 - **The gap no longer announces itself.** `sudo-secretspec check` passes without the token, so
   nothing on the host reports it. `secretspec-manifest.toml` carries the marker comment; flip
