@@ -1,5 +1,11 @@
 # backup.nix — off-host encrypted backups for `dann.dclark.us` (phased 3-2-1, Phase A).
 #
+# ⚠ APPEND-ONLY NOT ENFORCED. This module writes an independent second copy; it cannot make that copy
+# append-only, because a file-only target has nothing that could refuse a rewrite. Read every use of
+# "off-host backup" in this file, in `README.md` and in the daily read as meaning *"a second copy on
+# another machine"* and not *"a repository that cannot be damaged from this host"*. Dann 9's language
+# ruling, 2026-11-29: the phrase must never appear without this caveat somewhere it cannot be missed.
+#
 # Implements `docs/off-host-backup/client-dann.md` (techno-euphora) and the design at
 # `docs/off-host-backup-design.md` (site-dann, branch `docs/off-host-backup-design`). Read those
 # before changing anything here; this header records only the decisions that are easy to undo by
@@ -53,7 +59,7 @@
 #      running `--append-only`, and the two scoped HTTP credentials minted (issue #324's answers).
 #   2. `nixos/dann/secrets/backup.yaml` exists and carries all four names below, generated **off this
 #      host** and stored in djbclark's off-host secret store first — a restic password that lives only
-#      on the machine being backed up makes the off-host backup undecryptable when that machine dies.
+#      on the machine being backed up makes the second copy undecryptable when that machine dies.
 #   3. `sops_report()` in `verify-pools.sh` lists the four names and `EXPECTED_BASE_CHECKS` goes 20 → 24,
 #      so the daily check proves decryption of every one on every activation.
 #   4. `.github/workflows/secrets-drift.yml` names `nixos/dann/backup.nix` in its module list, so the
@@ -151,7 +157,8 @@ in
 {
   options.dann.backup = {
     enable = mkEnableOption ''
-      off-host encrypted backups for this host. Off by default: enabling it deploys four sops secrets,
+      off-host encrypted backups for this host — with append-only NOT enforced (a file-only target cannot
+      refuse a rewrite; see the module header). Off by default: enabling it deploys four sops secrets,
       two timers and a target that must already exist — see the commissioning list at the top of
       `nixos/dann/backup.nix`
     '';
@@ -467,7 +474,7 @@ in
 
         {
           dann-backup-retry = {
-            description = "Dann: bounded retry of failed off-host backups";
+            description = "Dann: bounded retry of failed off-host copies (append-only NOT enforced)";
             wants = [ "network-online.target" ];
             after = [ "network-online.target" ];
             serviceConfig = {
@@ -484,7 +491,7 @@ in
 
           # ── weekly "a push is not a restore" drill ───────────────────────────────────────────
           dann-backup-verify = mkIf cfg.verify.enable {
-            description = "Dann: weekly restore drill for the off-host backups";
+            description = "Dann: weekly restore drill for the off-host copies (append-only NOT enforced)";
             wants = [ "network-online.target" ];
             after = [ "network-online.target" ];
             serviceConfig = {

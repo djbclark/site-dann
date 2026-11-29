@@ -119,9 +119,14 @@ what each assertion means and why it is not a host-side timer.
 <site-dann>/nixos/dann/keeper-marker-read.py --fetch
 ```
 
-## Off-host backups (`backup.nix`) — off by default
+## Off-host backups (`backup.nix`) — off by default, **append-only NOT enforced**
 
-[`backup.nix`](backup.nix) adds the second copy that the host does not have today. OVH's
+[`backup.nix`](backup.nix) adds the second copy that the host does not have today. **It is a second
+copy, not an append-only repository:** `defeat` stores files and runs no service, so nothing there can
+refuse a rewrite from this host, and the design's `rest-server --append-only` invariant moves to the
+NixOS + Incus rebuild. What it does guarantee is that the client never prunes, never initialises and never
+deletes, and that the pull on `defeat` uses `--ignore-existing` with no `--delete` — so damage here cannot
+travel over a good copy there. OVH's
 `automatedBackup` is `rotation: 1` on the same provider, so the only off-host recovery point is
 24 hours old at best; the module adds one append-only `restic` repository per scope on `defeat`
 (`dann-continuity` for entity continuity, `dann-vault` for the runtime credential vault), a bounded
