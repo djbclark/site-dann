@@ -55,7 +55,7 @@ checks=0
 # `sops_report`'s list, a `pool` line under "=== pools", and bump this number by 3 (one secret
 # check, one sops check, one pool). ADDING ANY OTHER SOPS SECRET: its name in
 # `sops_report`'s list, and bump this number by one.
-EXPECTED_BASE_CHECKS=18
+EXPECTED_BASE_CHECKS=20
 
 # Where sops-nix places decrypted secrets. Overridable only so the checks can be exercised against
 # a fixture directory off the host; on the host it is always /run/secrets.
@@ -169,7 +169,9 @@ sops_report() {
     CLINE_PASS_KEY_2_TE \
     GITHUB_TOKEN \
     GMAIL_OAUTH_CLIENT_ID \
-    GMAIL_OAUTH_CLIENT_SECRET
+    GMAIL_OAUTH_CLIENT_SECRET \
+    EVE_WEBHOOK_URL \
+    EVE_WEBHOOK_KEY
   do
     path="$SECRETS_DIR/$name"
     checks=$((checks + 1))

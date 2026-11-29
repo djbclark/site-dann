@@ -29,6 +29,9 @@
     # default `package` comes from that same flake. List order is irrelevant to option visibility,
     # since NixOS merges every module lazily.
     ./sudo-secretspec.nix
+    # The host-side watcher for Eve's mailbox: declare + wake, never claim. Reads two sops secrets
+    # and runs as a user timer, so it needs no root and no daemon.
+    ./eve-wake.nix
   ];
 
   # ── Filesystems ──────────────────────────────────────────────────────────────────────
@@ -120,6 +123,11 @@
   users.users.dann = {
     isNormalUser = true;
     description = "Dann (the entity)";
+    # Both user timers need the user manager to run with nobody logged in: `tier1-mirror` (installed by
+    # hand 2026-11-26, which needed `loginctl enable-linger` on the live host) and `eve-wake`. Declared
+    # here 2026-11-29 so a rebuilt host gets it instead of rediscovering the failure as "the timer never
+    # fires".
+    linger = true;
     extraGroups = [ "wheel" ];
     shell = pkgs.bash;
     openssh.authorizedKeys.keys = [

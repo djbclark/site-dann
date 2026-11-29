@@ -51,6 +51,41 @@ Facts that are easy to get wrong again:
    2026-11-28 the only public listener is `sshd` on 22, which matches
    `networking.firewall.allowedTCPPorts = [ 22 ]`.
 
+## The Eve watcher (`eve-wake`)
+
+`eve-wake` is the host-side half of "does Eve have mail": if the operator's laptop is off, nothing else
+notices that her mailbox has unclaimed messages, which is the entity's oldest failure mode — durable mail
+that nobody sees. `nixos/dann/eve-wake.nix` declares it; there is nothing to install by hand.
+
+| Item | Value |
+| --- | --- |
+| Units | `eve-wake.service` (oneshot) + `eve-wake.timer` (user units, every 5 min ±45 s, `Persistent`) |
+| Script | `/etc/eve-wake/eve-wake.py` (from the module, so the copy on the host is the copy in git) |
+| Runs as | `dann`, via the user manager — `users.users.dann.linger = true` is declared in `configuration.nix` |
+| State | `~/.local/state/eve-wake/{fired,last.run}` — ids woken, and what the last pass did |
+| Secrets | `EVE_WEBHOOK_URL`, `EVE_WEBHOOK_KEY` from `secrets/eve-wake.yaml`, `0400 dann`, read from `/run/secrets` |
+
+**What it does:** `git fetch` + `git ls-tree --name-only origin/main agents/comm/mailboxes/eve/new/`, then
+one POST per id it has not fired for (`{"from","id","re","nonce","text"}`, `Authorization: Bearer <key>` —
+the same shape `peer-link` uses), then records the id.
+
+**What it never does:** it does not `drain`, does not move a file out of `eve/new/`, does not write Eve's
+heartbeat, and does not deliver mail — the message is already in the repository; this only rings the bell.
+Eve stays the sole claimer, so there is no double-claim to coordinate.
+
+**Why `ls-tree` and not `pull`:** detection needs no working copy, and a pull would make the host
+checkout's tree a merge surface that any seat writing in `/home/dann/src/techno-euphora` could block —
+the same reason `tier1-mirror` uses a detached worktree.
+
+**Failure behaviour, exercised off the host 2026-11-29 before it was deployed:** a failed POST leaves the
+id unfired and the unit exits 1, so the next pass retries it; a repeat pass over already-woken mail sends
+nothing; two mails produce exactly two POSTs.
+
+```bash
+# what the last pass did (ids only — never a URL or a key)
+ssh dann cat ~/.local/state/eve-wake/last.run
+```
+
 ## The keeper's daily marker read
 
 [`keeper-marker-read.py`](keeper-marker-read.py) is the one command that asserts the host is
