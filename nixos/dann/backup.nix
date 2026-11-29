@@ -51,26 +51,35 @@
 # static configuration, and two mutable copies of it would drift. `secrets/backup.yaml` is the single
 # source, rendered by sops-nix to `/run/secrets` at activation, `0400 root`.
 #
-# COMMISSIONING IS NOT DONE AND THIS MODULE IS OFF BY DEFAULT (`enable = false`). Turning it on is
-# ONE commit that also does four other things, in this order — the host must never end up with a
-# half-armed backup:
+# COMMISSIONING WAS COMPLETED 2026-11-29, AND THIS LIST IS KEPT AS THE RECORD OF WHAT ARMING TAKES —
+# undoing one step silently is how a host ends up half-armed. djbclark's ruling of the same day made
+# `defeat` a file target only, so there is no `rest-server`, no `--append-only` and no HTTP credential:
+# the repository is a local path and the independent copy travels by `rsync --ignore-existing`.
 #
-#   1. `defeat` exists: both repositories created with `restic init` **there**, the `rest-server`
-#      running `--append-only`, and the two scoped HTTP credentials minted (issue #324's answers).
-#   2. `nixos/dann/secrets/backup.yaml` exists and carries all four names below, generated **off this
-#      host** and stored in djbclark's off-host secret store first — a restic password that lives only
-#      on the machine being backed up makes the second copy undecryptable when that machine dies.
-#   3. `sops_report()` in `verify-pools.sh` lists the four names and `EXPECTED_BASE_CHECKS` goes 20 → 24,
-#      so the daily check proves decryption of every one on every activation.
-#   4. `.github/workflows/secrets-drift.yml` names `nixos/dann/backup.nix` in its module list, so the
-#      guard watches this file like it watches `hermes.nix`, `sudo-secretspec.nix` and `eve-wake.nix`.
-#      (Not done in advance on purpose: the guard compares *declared* names against `sops_report`, so
-#      listing this file before step 3 would fail CI, and adding the names before step 2 would turn the
-#      daily read red for secrets that do not exist yet.)
-#   5. `dann.backup.enable = true;` in `configuration.nix`, promoted to `deploy-dann`, then the first
+#   1. Both repositories exist: `restic init` run **by hand, once**, per scope, with
+#      `--password-file /run/secrets/RESTIC_PASSWORD_<SCOPE>` so no value is ever on a command line.
+#      `initialize = false` means no unit can create one; `pruneOpts = [ ]` means no unit can prune one.
+#   2. `nixos/dann/secrets/backup.yaml` exists and carries **both** names (not four: with no
+#      `rest-server` there is no `appendSecret`, so two repositories need two secrets), generated
+#      **off this host** and escrowed with djbclark in his own password manager FIRST — a restic
+#      password that lives only on the machine being backed up makes the second copy undecryptable
+#      when that machine dies. The encrypted file is committed; the plaintext never is, and
+#      `backup/generate-passwords.py` writes the escrow copy *before* the encrypted one for exactly
+#      that reason, and reuses it rather than minting a second set if it is run twice.
+#   3. `sops_report()` in `verify-pools.sh` lists both names and `EXPECTED_BASE_CHECKS` goes 20 → **22**,
+#      so the daily check proves placement of every one on every activation. (The count in this file
+#      said "four names" and "20 → 24" until 2026-11-29, written for the rest-server shape that the
+#      file-target ruling removed; a stale number next to a live one is how the next seat adds the
+#      wrong amount.)
+#   4. `.github/workflows/secrets-drift.yml` names `nixos/dann/backup.nix` in its module list and reads
+#      `declaredPasswordSecrets` — the literal mirror of the derived names, which the assertion in
+#      `config.assertions` ties to the derivation, because the guard reads files as text and cannot
+#      evaluate `"RESTIC_PASSWORD_${upper name}"`.
+#   5. `dann.backup.enable = true;` in `configuration.nix`, promoted to `deploy-dann`, THEN the first
 #      run watched by hand — `systemctl start restic-backups-dann-continuity` — before the timer is
 #      trusted. A timer that fires at 04:00 on a target nobody has tested is how a backup becomes a
-#      quiet lie.
+#      quiet lie. The freshness assertion in `keeper-marker-read.py` lands in the SAME commit, so a
+#      daily read cannot be green over a copy that never ran.
 #
 # Deliberate deviation from the design's §6 sketch: the sketch pointed `environmentFile` at a file
 # materialised by `backupPrepareCommand`. systemd loads `EnvironmentFile` *before* any `Exec*`, so a
@@ -151,6 +160,19 @@ let
     (lib.filterAttrs (_: repo: lib.hasPrefix "/" repo.repository) cfg.repositories);
   allSecrets = lib.concatMap secretsFor (lib.attrValues cfg.repositories);
 
+  # THE SAME NAMES, ALSO AS A LITERAL, AND THAT IS DELIBERATE. `.github/workflows/secrets-drift.yml`
+  # compares the names a module DECLARES against the names `sops_report()` in `verify-pools.sh`
+  # verifies, by reading the files as text — it has no Nix evaluation, by design. A name built by
+  # `"RESTIC_PASSWORD_${upper name}"` is invisible to it, so this list is what the guard reads.
+  # It is a *mirror*, not a second source: the assertion below compares it to `allSecrets` at build
+  # time, so the two cannot drift silently in either direction, and a new repository that needs a
+  # secret without being listed here fails `NixOS build` rather than passing CI and going unverified
+  # on the host. Keep it sorted.
+  declaredPasswordSecrets = [
+    "RESTIC_PASSWORD_CONTINUITY"
+    "RESTIC_PASSWORD_VAULT"
+  ];
+
   # restic's own unit name, as the nixpkgs module spells it (it keys on the attrset name).
   unitFor = name: "restic-backups-dann-${name}";
 in
@@ -158,7 +180,7 @@ in
   options.dann.backup = {
     enable = mkEnableOption ''
       off-host encrypted backups for this host — with append-only NOT enforced (a file-only target cannot
-      refuse a rewrite; see the module header). Off by default: enabling it deploys four sops secrets,
+      refuse a rewrite; see the module header). Enabling it deploys two sops secrets,
       two timers and a target that must already exist — see the commissioning list at the top of
       `nixos/dann/backup.nix`
     '';
@@ -167,7 +189,7 @@ in
       type = types.path;
       default = ./secrets/backup.yaml;
       description = ''
-        The sops file holding every credential this module consumes. All four names are static
+        The sops file holding every credential this module consumes. Both names are static
         configuration, so they live here and not in the `sudo-secretspec` vault.
       '';
     };
@@ -376,6 +398,23 @@ in
   config = mkIf cfg.enable (lib.mkMerge [
     # ── credentials: declared here, owned by this module ─────────────────────────────────────────
     {
+      # The literal list above is a mirror of the derived names, and a guard reads it as text. If a
+      # repository is added, renamed (`passwordSecret` override included) or removed, this assertion
+      # is what stops the mirror and the derivation drifting apart.
+      assertions = [
+        {
+          assertion = lib.sort (a: b: a < b) allSecrets == lib.sort (a: b: a < b) declaredPasswordSecrets;
+          message = ''
+            dann.backup: the derived sops names and `declaredPasswordSecrets` disagree.
+            derived: ${lib.concatStringsSep ", " allSecrets}
+            literal: ${lib.concatStringsSep ", " declaredPasswordSecrets}
+            The literal is what .github/workflows/secrets-drift.yml reads; update it in the same
+            commit as the repository change, and add the same names to sops_report() in
+            nixos/dann/verify-pools.sh with EXPECTED_BASE_CHECKS bumped to match.
+          '';
+        }
+      ];
+
       sops.secrets = lib.genAttrs allSecrets (_: {
         sopsFile = cfg.sopsFile;
         owner = "root";

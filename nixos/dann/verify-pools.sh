@@ -48,14 +48,17 @@ checks=0
 # The run must perform exactly this many checks, or it fails: deleting a `pool` line, a secret
 # name, a sops name or the sops probe below then turns the run red instead of leaving it quietly
 # green. Checks:
-# 1 gateway unit + 1 sops probe + 7 sops secrets (4 poolSecrets + 3 sudo-secretspec) + 4 secrets
-# + 5 pools (4 named + the default chain) = 18, plus one more when POOL_EXPECT is set (the expect
-# file itself). ADDING A POOL: add it to poolSecrets and to the providers/fallback_providers in
+# 1 gateway unit + 1 sops probe + 11 sops secrets (4 poolSecrets + 3 sudo-secretspec + 2 eve-wake
+# + 2 backup) + 4 secrets + 5 pools (4 named + the default chain) = 22, plus one more when
+# POOL_EXPECT is set (the expect file itself). ADDING A POOL: add it to poolSecrets and to the
+# providers/fallback_providers in
 # nixos/dann/hermes.nix, then here: the secret NAME in `secret_report`'s list AND in
 # `sops_report`'s list, a `pool` line under "=== pools", and bump this number by 3 (one secret
 # check, one sops check, one pool). ADDING ANY OTHER SOPS SECRET: its name in
-# `sops_report`'s list, and bump this number by one.
-EXPECTED_BASE_CHECKS=20
+# `sops_report`'s list, and bump this number by one. The arithmetic was 18 in this comment while
+# the number was 20 in the code — a stale comment beside a live number is how the next reader
+# adds the wrong amount; corrected 2026-11-29 when the backup module brought it to 22.
+EXPECTED_BASE_CHECKS=22
 
 # Where sops-nix places decrypted secrets. Overridable only so the checks can be exercised against
 # a fixture directory off the host; on the host it is always /run/secrets.
@@ -150,11 +153,18 @@ secret_report() {
 # THE LIST IS DECLARED ONCE, HERE, not derived at runtime. The script runs on the host from
 # /etc/pool-verify/verify-pools.sh; the .nix modules are evaluated at build time and are not
 # installed on the host (only this file is, via environment.etc), so there is nothing to read the
-# names out of at runtime. The names are the union of exactly two lists, and adding a secret means
-# touching both this list and its module:
-#   - `poolSecrets` in nixos/dann/hermes.nix       (4 names, sopsFile secrets/pools.yaml)
+# names out of at runtime. The names are the union of exactly four lists, and adding a secret
+# means touching both this list and its module:
+#   - `poolSecrets` in nixos/dann/hermes.nix           (4 names, sopsFile secrets/pools.yaml)
 #   - `sops.secrets` in nixos/dann/sudo-secretspec.nix (3 names, sopsFile secrets/sudo-secretspec.yaml)
-# `sops_probe` (configuration.nix) is the eighth secret and has its own check above this section.
+#   - `sops.secrets` in nixos/dann/eve-wake.nix        (2 names, sopsFile secrets/eve-wake.yaml)
+#   - `sops.secrets` in nixos/dann/backup.nix          (2 names, sopsFile secrets/backup.yaml;
+#     the names are DERIVED from the repository tags, `RESTIC_PASSWORD_${upper name}`, so a
+#     rename in that module lands here as a mismatch rather than silently — see the module's
+#     `passwordSecret` default)
+# `sops_probe` (configuration.nix) is checked separately above this section. The sentence here
+# said "exactly two lists" while the list below carried nine names from three modules; corrected
+# 2026-11-29, because a stale comment on a guard is the guard's own failure mode.
 #
 # Only existence and size are tested (`test -f`, `test -s`), which need no read permission on the
 # file, only search permission on $SECRETS_DIR. No byte of any secret is read, so none can reach a
@@ -171,7 +181,9 @@ sops_report() {
     GMAIL_OAUTH_CLIENT_ID \
     GMAIL_OAUTH_CLIENT_SECRET \
     EVE_WEBHOOK_URL \
-    EVE_WEBHOOK_KEY
+    EVE_WEBHOOK_KEY \
+    RESTIC_PASSWORD_CONTINUITY \
+    RESTIC_PASSWORD_VAULT
   do
     path="$SECRETS_DIR/$name"
     checks=$((checks + 1))

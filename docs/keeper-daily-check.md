@@ -1,6 +1,6 @@
 # The keeper's daily marker read
 
-One command, twenty-four assertions, one exit status (the table below groups a few pairs into
+One command, twenty-six assertions, one exit status (the table below groups a few pairs into
 one row, so rows and assertions do not count the same):
 
 ```bash
@@ -50,6 +50,19 @@ timer was created** — this folds into the read the keeper already performs.
 | 18 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
 | 19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
 | 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
+| 21 | **Off-host copy: `continuity` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/continuity.{last,exit}` |
+| 22 | **Off-host copy: `vault` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/vault.{last,exit}` |
+
+**Why the last two assertions exist, and why they landed in the arming commit (2026-11-29).** Dann
+9's instruction was that the freshness assertion "rides in the same commit that arms them", because a
+green read over a backup that never ran is a worse lie than a missing backup — it looks like evidence.
+Two properties make the assertion honest: `.last` is written **only** on a successful run and is
+deliberately **not** blanked by a later failed attempt (`marker.sh`), so "fresh *and* exit 0" is the
+only combination that means the copy is good; and the threshold is **26 h** — one daily window
+(04:00/05:00 UTC) plus jitter and a retry — written as `BACKUP_FRESH_HOURS` so the label and the
+comparison cannot drift apart. A missing or unparseable stamp is **unknown**, never "fresh":
+`age_hours()` returns `None` and the assertion fails, which is the same rule the rest of this file
+follows.
 
 Item 24 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read

@@ -119,24 +119,29 @@ what each assertion means and why it is not a host-side timer.
 <site-dann>/nixos/dann/keeper-marker-read.py --fetch
 ```
 
-## Off-host backups (`backup.nix`) — off by default, **append-only NOT enforced**
+## Off-host copies (`backup.nix`) — **armed 2026-11-29**, append-only NOT enforced
 
-[`backup.nix`](backup.nix) adds the second copy that the host does not have today. **It is a second
+[`backup.nix`](backup.nix) adds the second copy that the host did not have before. **It is a second
 copy, not an append-only repository:** `defeat` stores files and runs no service, so nothing there can
 refuse a rewrite from this host, and the design's `rest-server --append-only` invariant moves to the
 NixOS + Incus rebuild. What it does guarantee is that the client never prunes, never initialises and never
 deletes, and that the pull on `defeat` uses `--ignore-existing` with no `--delete` — so damage here cannot
 travel over a good copy there. OVH's
 `automatedBackup` is `rotation: 1` on the same provider, so the only off-host recovery point is
-24 hours old at best; the module adds one append-only `restic` repository per scope on `defeat`
-(`dann-continuity` for entity continuity, `dann-vault` for the runtime credential vault), a bounded
-retry, and a weekly **restore drill**. The requirement and the exact paths are in
+24 hours old at best; the module adds one `restic` repository per scope — a local path on this host,
+with an independent copy pulled to `defeat` (`dann-continuity` for entity continuity, `dann-vault` for
+the runtime credential vault), a bounded retry, and a weekly **restore drill**. The requirement and the
+exact paths are in
 [`docs/off-host-backup/client-dann.md`](https://github.com/frdminc/techno-euphora/blob/main/docs/off-host-backup/client-dann.md).
 
-**It is imported but disabled.** `dann.backup.enable` defaults to `false`, and turning it on is one
-commit that also creates the sops file, adds the four names to `sops_report`, bumps
-`EXPECTED_BASE_CHECKS` and lists `backup.nix` in `secrets-drift.yml` — the list is at the top of
-[`backup.nix`](backup.nix), in order, because a half-armed backup is worse than none.
+**It is armed: `dann.backup.enable = true` in `configuration.nix`.** The order it was armed in is the
+commissioning list at the top of [`backup.nix`](backup.nix), and undoing one step of it silently is how
+a host ends up half-armed — in particular the two **encryption passwords are escrowed with djbclark
+(the operator) before they were used**, in his own password manager rather than on either machine,
+because a repository whose only key lived here would be lost in the same incident as the data. The
+passwords live in `secrets/backup.yaml` (sops: this host's age key **and** the operator's break-glass
+key), never in plaintext in the repo, and `restic init` was run by hand once with
+`--password-file /run/secrets/…` so no value ever reached a command line.
 
 Three properties are deliberate and must not be "simplified":
 
@@ -151,10 +156,12 @@ Three properties are deliberate and must not be "simplified":
    writes a non-zero `verify.exit` when any of that fails. The markers are what
    `fleet-watch dann` alerts on; a green push alone never advances them.
 
-What is still open after this module lands: the target itself (`defeat` — two `restic init`s, the
-`--append-only` server, two scoped credentials, the operator's four confirmations; issue
-[`site-djbclark#324`](https://github.com/djbclark/site-djbclark/issues/324)), and a freshness
-assertion in the keeper's daily read, which belongs in the same change that enables the timers.
+What is still open after this module is armed: **the operator's escrow copy** (he holds the two
+passwords in his password manager; the values are unreadable without either his manager or this host's
+age key), and the second target — the 3-box NixOS + Incus rebuild makes "two independent targets" the
+normal case, which is a second entry in `repositories`, not a rewrite. The freshness assertion the
+module's own list asked for is in `keeper-marker-read.py` (assertions 25 and 26): each `<tag>.last` must
+be under 26 hours old and its `<tag>.exit` zero, so a copy that stopped running cannot read as green.
 
 ```bash
 # what the last run of each job said, without logging in as root
