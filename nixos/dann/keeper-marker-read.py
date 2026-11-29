@@ -59,6 +59,7 @@ echo "chain_sha=$(sha256sum /home/dann/.local/state/handoffs/chains/standalone-a
 echo "mirror_sha=$(sha256sum /home/dann/src/techno-euphora/agents/state/handoffs/standalone-a276/SESSION_LOG.md | cut -d' ' -f1)"
 echo "checkout_fetch=$(git -C /home/dann/src/techno-euphora fetch --quiet origin main 2>&1; echo rc=$?)"
 echo "checkout_line=$(git -C /home/dann/src/techno-euphora status --porcelain=v1 -b | head -1)"
+echo "checkout_dirty=$(git -C /home/dann/src/techno-euphora status --porcelain=v1 | wc -l)"
 echo "checkout_head=$(git -C /home/dann/src/techno-euphora rev-parse --short HEAD)"
 echo "checkout_ab=$(git -C /home/dann/src/techno-euphora rev-list --left-right --count main...origin/main 2>/dev/null | tr '\t' '/')"
 echo "listeners=$(sudo -n ss -tulpnH 2>/dev/null | wc -l)"
@@ -171,23 +172,32 @@ def main() -> int:
         f"sha256={chain_sha[:16]}…" if chain_sha == mirror_sha else f"live={chain_sha[:16]}… mirror={mirror_sha[:16]}…",
     )
     # The checkout assertion fetches first: comparing against a stale origin/main ref is how this
-    # reported PASS while the host was 4 commits behind (found 2026-11-29). A fetch that fails is
-    # itself a FAIL — it is what the mirror timer needs to push.
+    # reported PASS while the host was 33 commits behind (found 2026-11-29). A fetch that fails is
+    # itself a FAIL — it is what the mirror timer needs in order to push.
+    #
+    # But `behind > 0` is NOT a failure (found the same day, the other way round): main moves every
+    # time anyone pushes, and the host checkout is only a reading copy — the Tier 1 mirror works from
+    # its own detached worktree cut from origin/main, so a checkout that lags by a few commits is the
+    # normal state between pushes, not drift. Failing on it produced a red line after every push, and
+    # a watcher that cries on normal state teaches its reader to ignore it. What IS abnormal is a
+    # dirty tree or a local commit the host did not push (`ahead > 0`), so those are what fail.
     fetch = f.get("checkout_fetch", "")
     ahead_behind = f.get("checkout_ab", "")
-    behind = None
+    ahead = behind = None
     if "/" in ahead_behind:
         ahead_s, _, behind_s = ahead_behind.partition("/")
+        ahead = int(ahead_s) if ahead_s.isdigit() else None
         behind = int(behind_s) if behind_s.isdigit() else None
     check(
         "rc=0" in fetch,
         "host checkout can reach origin (fetch works)",
         fetch.strip() or "no output",
     )
+    dirty = f.get("checkout_dirty", "?")
     check(
-        f.get("checkout_line", "").startswith("## main...origin/main") and behind == 0,
-        "host checkout clean and level with its origin (after fetching)",
-        f"ahead/behind={ahead_behind or '?'} clean={f.get('checkout_line', '').startswith('## main')} head={f.get('checkout_head')}",
+        f.get("checkout_line", "").startswith("## main...origin/main") and ahead == 0 and dirty == "0",
+        "host checkout clean and nothing unpushed (behind is normal)",
+        f"ahead/behind={ahead_behind or '?'} dirty_paths={dirty} head={f.get('checkout_head')}",
     )
     ports = f.get("listener_ports", "").strip(",")
     check(

@@ -38,7 +38,7 @@ timer was created** — this folds into the read the keeper already performs.
 | 9 | `tier1-mirror` ran clean | `~/.local/state/tier1-mirror/last.run` |
 | 10 | The Tier 1 live file is byte-identical to the repo mirror | sha256 of both files |
 | 11 | The host checkout can reach its origin at all (the fetch the mirror needs) | `git fetch origin main` |
-| 12 | The host checkout is clean and level with its origin **after fetching** — 0 behind | `git status -sb` + `git rev-list --left-right --count` |
+| 12 | The host checkout is **clean** (`status --porcelain` empty), **nothing is unpushed** (`ahead == 0`), and the branch line has not diverged; being behind is normal and only reported | `git status --porcelain[=-v1]` + `git rev-list --left-right --count` |
 | 13 | The only public listener port is 22 | `ss -tulpnH` |
 | 14 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
 | 15–16 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
@@ -76,12 +76,17 @@ nothing."*
 > a deployment.** The reason this design has no new secret is that the premise was checked rather
 > than complied with.
 
-**Why item 12 fetches first (found 2026-11-29).** The assertion used to read
+**Why item 12 fetches first, and why behind is not a failure (both found 2026-11-29).** The assertion used to read
 `git status --porcelain=v1 -b` and call a clean tree "level with origin" — while the host checkout was
 **33 commits behind**, because the `origin/main` ref was stale. It reported PASS, which is the failure
 mode these assertions exist to prevent. It now fetches, then compares
-`git rev-list --left-right --count main...origin/main` and requires `0` behind; a fetch that fails is
-its own FAIL, because that fetch is what the Tier 1 mirror timer needs in order to push.
+`git rev-list --left-right --count main...origin/main` — then failed on `behind > 0`, which was wrong in the
+other direction: `main` moves on every push and the host checkout is only a reading copy (the Tier 1
+mirror works from its own detached worktree cut from `origin/main`), so lagging by a few commits is the
+normal state between pushes. That version printed a red line after every push, and a watcher that cries
+on normal state teaches its reader to ignore it. It now fails on a **dirty tree** or **`ahead > 0`** (a
+host commit nobody pushed) and merely reports `behind`. A failed fetch stays its own FAIL, because that
+fetch is what the mirror timer needs in order to push.
 
 ## What it deliberately does not do
 
