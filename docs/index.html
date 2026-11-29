@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dann-broker — a private Gmail reader</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         max-width: 42rem; margin: 4rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin-bottom: .25rem; }
+  .sub { opacity: .7; margin-top: 0; }
+  h2 { font-size: 1.05rem; margin-top: 2.2rem; }
+  li { margin: .35rem 0; }
+  footer { margin-top: 3rem; opacity: .7; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>dann-broker</h1>
+<p class="sub">A private, single-account Gmail reader.</p>
+
+<h2>What this application is</h2>
+<p>
+  <strong>dann-broker</strong> is a personal automation operated by Daniel&nbsp;J.&nbsp;B.&nbsp;Clark. It is
+  not a product, has no users besides its operator, and is not distributed.
+  Its only purpose is to let its operator's own mail assistant read that operator's own mailbox.
+</p>
+
+<h2>What it does</h2>
+<ul>
+  <li>Signs in to a <em>single</em> Google Account — the operator's own — using Google's standard OAuth flow.</li>
+  <li>Requests one permission only: <code>gmail.readonly</code>, which allows reading messages and settings.</li>
+  <li>Reads messages in that one mailbox so the operator's assistant can summarise and search them.</li>
+  <li>Does nothing else: it does not send mail, does not modify or delete anything, and does not touch any
+      other Google Account.</li>
+</ul>
+
+<h2>Why it needs its own OAuth client</h2>
+<p>
+  The App is self-hosted on the operator's own server, so there is no shared service to log in to. The
+  OAuth client exists to let that server obtain a token for the operator's own account, and nothing more.
+</p>
+
+<h2>Your data</h2>
+<p>
+  No one else's data is involved. For how the operator's own data is handled — and the affirmations this
+  application makes about Google API data — see the
+  <a href="./privacy.html">privacy policy</a>.
+</p>
+
+<footer>
+  Contact: <a href="mailto:technoeuphora@gmail.com">technoeuphora@gmail.com</a><br>
+  Host and source: <a href="https://github.com/djbclark/site-dann">github.com/djbclark/site-dann</a>
+</footer>
+</body>
+</html>

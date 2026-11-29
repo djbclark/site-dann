@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy — dann-broker</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         max-width: 42rem; margin: 4rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.55rem; line-height: 1.25; margin-bottom: .25rem; }
+  .sub { opacity: .7; margin-top: 0; }
+  h2 { font-size: 1.05rem; margin-top: 2.2rem; }
+  li { margin: .35rem 0; }
+  code { font-size: .92em; }
+  footer { margin-top: 3rem; opacity: .7; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Privacy policy</h1>
+<p class="sub">dann-broker — last updated 29 November 2026</p>
+
+<h2>1. Who operates this application</h2>
+<p>
+  <strong>dann-broker</strong> is a personal, self-hosted application operated by Daniel J. B. Clark
+  ("the operator"), contactable at
+  <a href="mailto:technoeuphora@gmail.com">technoeuphora@gmail.com</a>. It has exactly one user: the
+  operator, using the operator's own Google Account. It is not offered to the public, has no sign-up, and
+  no third party can authorise it against their account.
+
+<h2>2. What data is accessed</h2>
+<p>
+  With the operator's consent, the application accesses Gmail data belonging to that one account, under the
+  single scope <code>https://www.googleapis.com/auth/gmail.readonly</code>. In practice this means the
+  subject lines, senders, recipients, timestamps and message bodies of the operator's own mail, read for the
+  purpose of answering the operator's own questions about it.
+</p>
+<p>It does not access any other Google service, and no other person's data.</p>
+
+<h2>3. How data is used</h2>
+<ul>
+  <li>To read and summarise the operator's own messages on request.</li>
+  <li>To search the operator's own messages.</li>
+  <li>For nothing else. No profiling, no advertising, no analytics, no model training on this data.</li>
+</ul>
+
+<h2>4. How data is stored and protected</h2>
+<ul>
+  <li>OAuth credentials (the refresh token) are stored on a server controlled solely by the operator, in an
+      encrypted secret store readable only by the service account that uses it.</li>
+  <li>Message content is processed transiently. The application does not maintain a separate permanent copy
+      of mailbox content beyond what the operator's own assistant keeps for its ordinary work, and that data
+      stays on the operator's own infrastructure.</li>
+  <li>Access is over HTTPS; the server exposes no public mail interface.</li>
+</ul>
+
+<h2>5. Sharing</h2>
+<p>
+  Data is <strong>not</strong> sold, rented, or shared with any third party. It is not transferred to anyone
+  else, and it is not used for advertising of any kind. The only parties that process it are the operator and
+  the model providers the operator's own assistant uses to answer the operator's questions, under the
+  operator's own agreements with them.
+</p>
+
+<h2>6. Retention and deletion</h2>
+<ul>
+  <li>Access can be revoked at any time by the operator at
+      <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, which
+      invalidates the stored token immediately.</li>
+  <li>Any cached or derived copies are deleted on request; write to the contact address above and deletion is
+      carried out promptly.</li>
+  <li>Because the mailbox itself belongs to the operator, revoking access leaves the underlying mail
+      untouched.</li>
+</ul>
+
+<h2>7. Google API Services — Limited Use</h2>
+<p>
+  dann-broker's use and transfer of information received from Google APIs adheres to the
+  <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data
+  Policy</a>, including the <strong>Limited Use</strong> requirements. Specifically: the data is used only to
+  provide the user-facing features described above; it is not transferred to others except as necessary to
+  provide those features, to comply with applicable law, or as part of a merger or acquisition; it is not used
+  for advertising; and no human reads it except the operator, who is the data subject, or where required for
+  security, legal compliance, or with explicit consent.
+</p>
+
+<h2>8. Children</h2>
+<p>This application is not directed at children and has no users other than its operator.</p>
+
+<h2>9. Changes</h2>
+<p>
+  If this policy changes, the revised version will be published at this address with a new "last updated"
+  date. Because the application has a single user, material changes will also be communicated to that user
+  directly.
+</p>
+
+<footer>
+  Contact: <a href="mailto:technoeuphora@gmail.com">technoeuphora@gmail.com</a> ·
+  <a href="./">application home</a>
+</footer>
+</body>
+</html>
