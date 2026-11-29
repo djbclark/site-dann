@@ -252,6 +252,43 @@ So: stage half on `BRANCH`, keep `master` a coherent deployable pair, then land 
 commit** on that branch, merge, promote, deploy. That is a rule, not a preference (Dann 8, 2026-11-29,
 after `gmail-client-id-staged` was staged off `master` for exactly this reason).
 
+### Retiring a merged branch: never trust `merge-base --is-ancestor` after a squash
+
+**The trap:** a squash-merged branch is *not* an ancestor of `master`, so
+`git merge-base --is-ancestor BRANCH origin/master` says "no", and a branch reported as `ahead 1, behind 14`
+looks like it still holds unmerged work. Retiring on that signal alone deletes real work; keeping it on that
+signal leaves a stale branch that gets re-merged by accident later.
+
+**The house method** (Dann 8, 2026-11-29, after `dann-vault-optional-gmail-token` was retired this way):
+
+1. Diff the branch against **its own merge-base**, not against `master`:
+   `git diff --stat $(git merge-base HEAD origin/master)..HEAD`. That is what the branch actually changes.
+2. Confirm each half of that change already exists on `master`, by reading master's own copy
+   (`git show origin/master:<file>`) and grepping for the specific changed value — not by eyeballing a diff
+   whose other side has moved on.
+3. Only then delete: `git worktree remove --force <dir>`, `git branch -D <branch>`, and check
+   `git ls-remote --heads origin <branch>` (a squash-merge PR with `--delete-branch` may already have removed
+   the remote ref).
+
+Both halves present → the branch is provably redundant. Any half missing → it is not merged, whatever
+ancestry says.
+
+### Any manifest change needs the runtime copy mirrored after deploy
+
+**This is a standing expectation, not a trap that surprised us.** Two sightings on 2026-11-29 (#15's
+`required = false`, #21's `PASEO_BIGMAC_DAEMON_PASSWORD`) are enough to call it a pattern:
+
+- the declared manifest is `nixos/dann/secretspec-manifest.toml`, and it reaches the host as a store path
+  referenced by `/etc/sudo-secretspec.toml` (`declarations = "…"`);
+- the **runtime** copy `/var/lib/sudo-secretspec/secretspec.toml` is created once by `systemd-tmpfiles C`,
+  which **never overwrites**, so a deploy alone leaves the vault declaring the old thing;
+- `sudo-secretspec template-check` is the alarm, and it says `manifest differs from declaration template`.
+
+So after **every** manifest change: deploy, run `template-check`, and expect to mirror. Mirror by copying the
+store path (never a hand-edited file), atomically, preserving `0600 sudo-secretspec:sudo-secretspec`, and
+**first prove the runtime copy declares nothing the tracked one does not** — otherwise the mirror silently
+drops a runtime-added declaration. Then re-run `template-check` and `check`.
+
 ### Two checks expected on every secrets commit
 
 1. **Neighbours are byte-identical.** `sops` re-encrypts a whole file, so before and after a change,
