@@ -204,6 +204,21 @@ in
       '';
     };
 
+    stateGroup = mkOption {
+      type = types.str;
+      default = "users";
+      description = ''
+        The group that owns the marker directory, i.e. the group the runtime user is in. On this host
+        `users.users.dann` has no group of its own — `id dann` reads `gid=100(users)` — so a rule naming
+        a group `dann` is a group that does not exist, and `systemd-tmpfiles` **skips the whole line**
+        with `Failed to resolve group 'dann'`, leaving the directory uncreated. That is exactly what
+        happened between arming and the first run on 2026-11-29: nothing failed loudly, the directory
+        simply was not there, and `marker.sh`'s own `mkdir -p` would have created it `0755 root:root`
+        instead — a permission change nothing would have reported. Derived from the user rather than
+        hard-coded in the rule so the next host with a different primary group says so here.
+      '';
+    };
+
     stageRoot = mkOption {
       type = types.str;
       default = "/run/dann-backup-stage";
@@ -435,9 +450,10 @@ in
       }) httpRepos;
 
       systemd.tmpfiles.rules = [
-        # 0750 root:dann — the markers are the operator's only view from outside, and they hold no
-        # secret: timestamps, exit codes and SHA-256 hashes only.
-        "d ${cfg.stateDir} 0750 root dann -"
+        # 0750 root:<stateGroup> — the markers are the operator's only view from outside, and they
+        # hold no secret: timestamps, exit codes and SHA-256 hashes only. The group must EXIST: a
+        # tmpfiles line naming a missing group is skipped whole, silently (see `stateGroup`).
+        "d ${cfg.stateDir} 0750 root ${cfg.stateGroup} -"
         # restic creates its repository directory 0700; the pull on `defeat` reads it as `dann`, so the
         # parent is created here and the repository is re-permissioned after every run (see below).
         "d /var/backups/restic 0755 root root -"
