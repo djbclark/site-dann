@@ -96,17 +96,26 @@
 
   # ...and tailscaled's OWN firewall chain has to go, or that UDP line above is decoration.
   #
-  # Found 2026-11-29, correcting an earlier claim in this file's story: tailscaled installs `ts-input`,
-  # jumps it FIRST in INPUT (`-A INPUT -j ts-input` ahead of `-A INPUT -j nixos-fw`) and that chain
-  # contains `-A ts-input -p udp -m udp --dport 41641 -j ACCEPT`. So with netfilter mode on, the ruling
-  # "direct WireGuard OFF" was false on the wire even though `networking.firewall.allowedUDPPorts` was
-  # empty and `nixos-fw` had no 41641 rule: the ACCEPT came from a chain nobody in this repo wrote.
+  # Two corrections from 2026-11-29, both found by running it rather than reading about it:
   #
-  # `--netfilter-mode=off` removes ts-input/ts-forward, so the ONLY filter left is `nixos-fw`, which
-  # admits tailnet ssh through the trusted interface above and refuses 41641. What is given up: the
-  # automatic DROP of 100.64.0.0/10 arriving on non-tailnet interfaces (anti-spoofing), irrelevant on a
-  # host that advertises no routes and forwards nothing.
-  services.tailscale.extraDaemonFlags = [ "--netfilter-mode=off" ];
+  # 1. tailscaled installs `ts-input`, jumps it FIRST in INPUT (`-A INPUT -j ts-input` ahead of
+  #    `-A INPUT -j nixos-fw`) and that chain contains
+  #    `-A ts-input -p udp -m udp --dport 41641 -j ACCEPT`. So with netfilter mode on, an unsolicited
+  #    packet to 41641 from the internet WAS accepted, even though `allowedUDPPorts` is empty and
+  #    `nixos-fw` has no such rule. The rule that mattered was in a chain this repo does not write.
+  # 2. `--netfilter-mode` is a **`tailscale up`** flag, NOT a `tailscaled` one: putting it in
+  #    `extraDaemonFlags` makes the daemon refuse to start ("flag provided but not defined"), which
+  #    took the tailnet leg down until it was reverted. It lives in `extraUpFlags` (a pref stored in
+  #    /var/lib/tailscale/tailscaled.state), so a rebuilt host must re-run
+  #    `tailscale up --netfilter-mode=off` once after joining — the option alone cannot do it.
+  #
+  # Net effect with it off: `nixos-fw` is the only filter, so the tailnet reaches `sshd` through the
+  # trusted interface above while unsolicited traffic to 41641 is refused. What is given up is
+  # tailscale's own anti-spoof DROP for 100.64.0.0/10 on non-tailnet interfaces, on a host that
+  # advertises no routes and forwards nothing. Note what does NOT change: direct peer-to-peer paths can
+  # still form, because both ends initiate outbound UDP and conntrack admits the reply — `tailscale ping
+  # bigmac` reports `via <ip>:41641`, not DERP. Closing inbound 41641 is not the same as forcing relays.
+  services.tailscale.extraUpFlags = [ "--netfilter-mode=off" ];
 
   # The MAC is recorded because a rebuilt host keeps it, and it is the stable identifier if the
   # interface name ever changes: fa:16:3e:85:99:96.
