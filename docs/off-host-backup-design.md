@@ -220,7 +220,14 @@ Still exactly as written: `nixos/dann/backup.nix` is not imported, `initialize` 
 `dann`, and pruning never originates on `dann`. Phase B needs its own operator ruling on the
 account and billing before anything is created.
 
-### 9.2 What this asks of `site-public-djbclark` (the landing is that repo's lead)
+### 9.2 What this asks of `site-public-djbclark` — FILED 2026-11-29
+
+**Filed as [djbclark/site-djbclark#324](https://github.com/djbclark/site-djbclark/issues/324)** —
+*"Append-only restic target for dann.dclark.us (two repos: continuity + vault)"* — authored
+`technoeuphora`, on djbclark's explicit consent given to the keeper seat on 2026-11-29. It is a
+requirement in their tracker, not a message to their lead: the landing is still theirs.
+
+The text below is what the issue carries.
 
 Phase A needs a service this repo cannot create: an append-only restic endpoint on a Hetzner host.
 The requirement, written here so the other lead can accept, reshape or refuse it on its merits:
