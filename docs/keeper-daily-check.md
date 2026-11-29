@@ -1,6 +1,7 @@
 # The keeper's daily marker read
 
-One command, twenty-three assertions, one exit status:
+One command, twenty-four assertions, one exit status (the table below groups a few pairs into
+one row, so rows and assertions do not count the same):
 
 ```bash
 <site-dann>/nixos/dann/keeper-marker-read.py            # --fetch to refresh deploy-dann first
@@ -29,27 +30,28 @@ timer was created** — this folds into the read the keeper already performs.
 
 | # | Assertion | Source |
 | --- | --- | --- |
-| 1–2 | Host revision matches the `deploy-dann` head | `nixos-version --configuration-revision` vs local `origin/deploy-dann` |
-| 3 | Uptime, load, available memory reported | `/proc` |
-| 4 | Root filesystem under 90% | `df` |
-| 5–6 | No failed system or user units | `systemctl --failed` |
-| 7 | `nixos-upgrade.timer` last run succeeded | `systemctl show nixos-upgrade.service -p Result -p ExecMainStatus` |
-| 8 | `pool-verify` PASS 18/18 | `/var/lib/pool-verify/last{,.exit}` |
-| 9 | `tier1-mirror` ran clean | `~/.local/state/tier1-mirror/last.run` |
-| 10 | The Tier 1 live file is byte-identical to the repo mirror | sha256 of both files |
-| 11 | The host checkout can reach its origin at all (the fetch the mirror needs) | `git fetch origin main` |
-| 12 | The host checkout is **clean** (`status --porcelain` empty), **nothing is unpushed** (`ahead == 0`), and the branch line has not diverged; being behind is normal and only reported | `git status --porcelain[=-v1]` + `git rev-list --left-right --count` |
-| 13 | The `eve-wake` watcher's last pass exited 0 | `~/.local/state/eve-wake/last.run` |
-| 14 | `eve-wake.timer` is active | `systemctl --user is-active eve-wake.timer` |
-| 15 | The only **wildcard-bound** TCP port is 22 (tailnet- and loopback-bound sockets are not public) | `ss -tlnH`, address column filtered to `0.0.0.0`/`[::]`/`*` |
-| 16 | No filter rule ACCEPTs UDP 41641, i.e. no direct-WireGuard **inbound** | `iptables -S \| grep -c -- '--dport 41641'` |
-| 17 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
-| 18–19 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
-| 20 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
-| 21–22 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
-| 23 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
+| 1 | Host revision matches the `deploy-dann` head | `nixos-version --configuration-revision` vs local `origin/deploy-dann` |
+| 2 | Uptime, load, available memory reported | `/proc` |
+| 3 | Root filesystem under 90% | `df` |
+| 4 | No failed system or user units | `systemctl --failed` |
+| 5 | `nixos-upgrade.timer` last run succeeded | `systemctl show nixos-upgrade.service -p Result -p ExecMainStatus` |
+| 6 | `pool-verify` PASS 18/18 | `/var/lib/pool-verify/last{,.exit}` |
+| 7 | `tier1-mirror` ran clean | `~/.local/state/tier1-mirror/last.run` |
+| 8 | The Tier 1 live file is byte-identical to the repo mirror | sha256 of both files |
+| 9 | The host checkout can reach its origin at all (the fetch the mirror needs) | `git fetch origin main` |
+| 10 | The host checkout is **clean** (`status --porcelain` empty), **nothing is unpushed** (`ahead == 0`), and the branch line has not diverged; being behind is normal and only reported | `git status --porcelain[=-v1]` + `git rev-list --left-right --count` |
+| 11 | The Gmail **refresh token still exchanges** — a real POST to Google's token endpoint, on the host, through the broker | `oauth2.googleapis.com/token` via one `sudo-secretspec run` child |
+| 12 | The `eve-wake` watcher's last pass exited 0 | `~/.local/state/eve-wake/last.run` |
+| 13 | `eve-wake.timer` is active | `systemctl --user is-active eve-wake.timer` |
+| 14 | The only **wildcard-bound** TCP port is 22 (tailnet- and loopback-bound sockets are not public) | `ss -tlnH`, address column filtered to `0.0.0.0`/`[::]`/`*` |
+| 15 | No filter rule ACCEPTs UDP 41641, i.e. no direct-WireGuard **inbound** | `iptables -S \| grep -c -- '--dport 41641'` |
+| 16 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
+| 17 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
+| 18 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
+| 19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
+| 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 
-Item 23 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
+Item 24 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read
 `2026-12-01` where the install-time value was `2026-11-24`, which is the only evidence the API
 offers that automatic renewal actually happened.
@@ -99,6 +101,20 @@ tailscaled's own `ts-input` chain is jumped **before** `nixos-fw` and ACCEPTed U
 is now asserted from the filter rules (item 16) rather than inferred from the socket list. Current ruling
 (Dann 8, 2026-11-29): this state *is* the target — no inbound 41641, outbound-initiated direct paths still
 form, DERP as fallback; relay-only is explicitly not wanted.
+
+**Why item 13 is an exchange and not a presence check (added 2026-11-29).** A presence check — "the secret
+exists" — passes all week and keeps passing after the token dies, which is the failure mode this whole file
+exists to prevent. The assertion therefore performs a real `refresh_token` exchange on the host, inside one
+`sudo-secretspec run` child, and reports only the outcome: `refresh=ok http=200 access=True`. It prints no token
+and no Google error body, because request-derived text can echo the request.
+
+It earned its keep on its **first run** by failing: `refresh=failed http=401 error=unauthorized_client`, because
+the host's sops still held the *old* client pair while the token belonged to the newly published client. That is
+a defect no presence check could see. And its failure path was proved deliberately by exchanging a deliberately
+bogus token: `refresh=failed http=400 error=invalid_grant`.
+
+`expires_field` in that line is the mechanical answer to "did publishing work": `None`/absent means Google issued
+no `refresh_token_expires_in`, so the token does not expire.
 
 ## What it deliberately does not do
 

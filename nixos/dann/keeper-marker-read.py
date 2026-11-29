@@ -96,6 +96,68 @@ def read_host(host: str) -> dict[str, str]:
     return facts
 
 
+# Runs ON THE HOST through `sudo-secretspec run`, so the credential values exist only in that child's
+# environment and this program's memory. It prints the OUTCOME only — never a token, never Google's error
+# body (request-derived text can echo the request).
+GMAIL_PROBE = r"""
+import json, os, sys, urllib.parse, urllib.request
+
+def secret(path):
+    with open(path) as fh:
+        return fh.read().strip()
+
+try:
+    cid = secret("/run/secrets/GMAIL_OAUTH_CLIENT_ID")
+    csec = secret("/run/secrets/GMAIL_OAUTH_CLIENT_SECRET")
+    rtok = os.environ["GMAIL_OAUTH_REFRESH_TOKEN"]
+except (OSError, KeyError) as exc:
+    print("refresh=missing what=%s" % type(exc).__name__)
+    sys.exit(0)
+
+body = urllib.parse.urlencode({
+    "client_id": cid, "client_secret": csec,
+    "refresh_token": rtok, "grant_type": "refresh_token",
+}).encode()
+req = urllib.request.Request(
+    "https://oauth2.googleapis.com/token", data=body,
+    headers={"Content-Type": "application/x-www-form-urlencoded"},
+)
+try:
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        payload = json.load(resp)
+    print("refresh=ok http=%s access=%s expires_in=%s expires_field=%s" % (
+        resp.status, bool(payload.get("access_token")),
+        payload.get("expires_in"), "refresh_token_expires_in" in payload))
+except urllib.error.HTTPError as exc:
+    try:
+        klass = json.load(exc).get("error", "unknown")
+    except Exception:
+        klass = "unparseable"
+    print("refresh=failed http=%s error=%s" % (exc.code, klass))
+except Exception as exc:
+    print("refresh=failed transport=%s" % type(exc).__name__)
+"""
+
+
+def gmail_refresh(host: str) -> dict[str, str]:
+    """One real refresh exchange on the host; outcome fields only, no value leaves the child."""
+    rc, out, _err = sh(
+        ["ssh", "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", host,
+         'sudo -n sudo-secretspec run --reason "keeper daily read: prove the Gmail refresh token still '
+         'exchanges (outcome only)" -- python3 -'],
+        stdin=GMAIL_PROBE,
+    )
+    facts: dict[str, str] = {}
+    for line in out.splitlines():
+        for token in line.split():
+            if "=" in token:
+                k, _, v = token.partition("=")
+                facts[k] = v
+    if rc != 0:
+        facts.setdefault("refresh", "broker-failed")
+    return facts
+
+
 def ovh_get(api: str, reason: str, path: str) -> dict | list | None:
     """One read-only OVH call inside sudo-secretspec run; returns parsed JSON or None."""
     rc, out, err = sh(
@@ -206,6 +268,19 @@ def main() -> int:
         f.get("checkout_line", "").startswith("## main...origin/main") and ahead == 0 and dirty == "0",
         "host checkout clean and nothing unpushed (behind is normal)",
         f"ahead/behind={ahead_behind or '?'} dirty_paths={dirty} head={f.get('checkout_head')}",
+    )
+    # A real exchange, not a presence check: presence passes all week and keeps passing after the token
+    # dies. Google answers 400 invalid_grant for a revoked or expired token and 401 unauthorized_client for
+    # a client pair that does not match, so this turns a silent death into a red line on the day.
+    g = gmail_refresh(args.host)
+    check(
+        g.get("refresh") == "ok" and g.get("access") == "True",
+        "Gmail refresh token still exchanges (real refresh)",
+        f"refresh={g.get('refresh')} http={g.get('http')} access={g.get('access')} "
+        f"expires_in={g.get('expires_in')} expires_field={g.get('expires_in_field')}"
+        + (f" error={g.get('error')}" if g.get("error") else "")
+        + (f" what={g.get('what')}" if g.get("what") else "")
+        + (f" transport={g.get('transport')}" if g.get("transport") else ""),
     )
     eve = f.get("eve_wake", "")
     check(
