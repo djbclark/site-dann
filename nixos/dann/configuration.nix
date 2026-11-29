@@ -32,6 +32,9 @@
     # The host-side watcher for Eve's mailbox: declare + wake, never claim. Reads two sops secrets
     # and runs as a user timer, so it needs no root and no daemon.
     ./eve-wake.nix
+    # Paseo: the agent daemon, loopback-bound and published on the tailnet only. Phase A of
+    # docs/entity-home/GOAL_thought-threads-on-the-host.md — no seat is defined here.
+    ./paseo.nix
   ];
 
   # ── Filesystems ──────────────────────────────────────────────────────────────────────

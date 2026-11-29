@@ -118,6 +118,22 @@
         "type": "github"
       }
     },
+    "nixpkgs_3": {
+      "locked": {
+        "lastModified": 1795745122,
+        "narHash": "sha256-Gja9/QSid9d+cZFxkfouWo1V75Sm04sSFXQ9ZpwERXs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2ced669bc364aaadc953d5891c0d3edb6f521a00",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "npm-lockfile-fix": {
       "inputs": {
         "nixpkgs": [
@@ -137,6 +153,24 @@
         "owner": "jeslie0",
         "repo": "npm-lockfile-fix",
         "type": "github"
+      }
+    },
+    "paseo-nix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_3"
+      },
+      "locked": {
+        "lastModified": 1795961926,
+        "narHash": "sha256-TRXGDq+eyofvbrEIU6HmAZaS61genO0KWpWIlPfU5bg=",
+        "ref": "refs/heads/main",
+        "rev": "c33e509babcc087b6161ae31cf8c160289ac03b0",
+        "revCount": 18,
+        "type": "git",
+        "url": "https://forgejo.mit.edu/djbclark/paseo-nix"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://forgejo.mit.edu/djbclark/paseo-nix"
       }
     },
     "pyproject-build-systems": {
@@ -194,6 +228,7 @@
         "disko": "disko",
         "hermes-agent": "hermes-agent",
         "nixpkgs": "nixpkgs_2",
+        "paseo-nix": "paseo-nix",
         "sops-nix": "sops-nix",
         "sudo-secretspec": "sudo-secretspec"
       }
