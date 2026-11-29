@@ -63,7 +63,11 @@ echo "checkout_dirty=$(git -C /home/dann/src/techno-euphora status --porcelain=v
 echo "checkout_head=$(git -C /home/dann/src/techno-euphora rev-parse --short HEAD)"
 echo "checkout_ab=$(git -C /home/dann/src/techno-euphora rev-list --left-right --count main...origin/main 2>/dev/null | tr '\t' '/')"
 echo "listeners=$(sudo -n ss -tulpnH 2>/dev/null | wc -l)"
-echo "listener_ports=$(sudo -n ss -tulpnH 2>/dev/null | awk '{print $5}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -un | tr '\n' ',')"
+# Only WILDCARD-bound sockets are public. A socket bound to 100.x%tailscale0 or 127.0.0.1 is reachable
+# from the tailnet or the host itself, not from the internet — counting it as "public" is how this
+# assertion failed on 2026-11-29 while nothing had changed about the public surface.
+echo "public_tcp_ports=$(sudo -n ss -tlnH 2>/dev/null | awk '$4 ~ /^(0[.]0[.]0[.]0|\[::\]|[*]):/ {print $4}' | sed 's/.*://' | sort -un | tr '\n' ',')"
+echo "udp_41641_accepted=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 41641')"
 echo "fw_ssh=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 22 -j nixos-fw-accept')"
 echo "eve_wake=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/eve-wake/last.run 2>/dev/null | tr '\n' ' ')"
 echo "eve_timer=$(systemctl --user is-active eve-wake.timer 2>/dev/null)"
@@ -214,11 +218,18 @@ def main() -> int:
         "eve-wake.timer active",
         f"is-active={f.get('eve_timer')}",
     )
-    ports = f.get("listener_ports", "").strip(",")
+    ports = f.get("public_tcp_ports", "").strip(",")
     check(
         ports in ("22", ""),
-        "public surface is sshd:22 only",
-        f"listener_ports={ports or 'none'}",
+        "public TCP surface is sshd:22 only",
+        f"public_tcp_ports={ports or 'none'}",
+    )
+    # Tailscale's own chain used to ACCEPT 41641 ahead of nixos-fw (found 2026-11-29), so "no public
+    # UDP" is now asserted from the filter rules rather than from the socket list.
+    check(
+        f.get("udp_41641_accepted", "1") == "0",
+        "nothing ACCEPTs UDP 41641 (no direct-WireGuard inbound)",
+        f"41641_accept_rules={f.get('udp_41641_accepted')}",
     )
     check(
         f.get("fw_ssh", "0") == "1" and f.get("fw_default_refuse", "0") >= "1",
