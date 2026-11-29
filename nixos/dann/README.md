@@ -238,6 +238,37 @@ ledger. The honest statement, including the split below, is the design note in t
 Unlike the pools' `NAME=value` lines, these sops values are **bare** values: the consumer is
 `dann` reading `/run/secrets/<NAME>` directly, so the file content *is* the credential.
 
+### Staging a replaced credential: branch, never `master`
+
+Replacing a credential that comes in **pairs** (a client id and its secret, a key and its id) takes a
+staging branch, not a commit to `master` — even when one half is public and safe to commit.
+
+**Why, concretely:** `nixos-lock-update.yml` promotes `master` → `deploy-dann` **on a timer**. A
+mismatched pair sitting on `master` therefore reaches the host without anyone deciding to deploy it, and a
+mismatched pair fails the exchange it exists for — worse than the old pair that still worked. On a branch it
+cannot be promoted, and with no PR open nothing can merge it by accident.
+
+So: stage half on `BRANCH`, keep `master` a coherent deployable pair, then land **both halves in one
+commit** on that branch, merge, promote, deploy. That is a rule, not a preference (Dann 8, 2026-11-29,
+after `gmail-client-id-staged` was staged off `master` for exactly this reason).
+
+### Two checks expected on every secrets commit
+
+1. **Neighbours are byte-identical.** `sops` re-encrypts a whole file, so before and after a change,
+   decrypt to a pipe and print **length + sha256 prefix for every other name in that file**. If one moved,
+   the change is not what you think it is. Never print a value. (Dann 8, 2026-11-29: *"the check I did not
+   ask for and should have; it is now part of what I expect on every secrets commit."*)
+2. **Prove the new value by length + hash, never by value**, and state the number you measured rather than
+   the one you were told. A `wc -c` on an activated `/run/secrets` file counts the trailing newline: the
+   old Gmail client id is **73** characters, and a report of 72 came from exactly that slip.
+
+```bash
+# the shape both checks take: values stay in the pipe
+sudo-secretspec run --reason "verify sops neighbours unchanged" -- \
+  bash -c 'SOPS_AGE_KEY="$SOPS_AGE_BREAKGLASS_KEY" sops --decrypt nixos/dann/secrets/sudo-secretspec.yaml \
+           | python3 /tmp/hash-names.py'   # prints NAME len=… sha8=… only
+```
+
 To seed the vault on a fresh install, add the refresh token at runtime through the broker
 (`sudo-secretspec source-add` / `source-set` with a `--reason`); the committed
 `secretspec-manifest.toml` is declarations only, never values.
