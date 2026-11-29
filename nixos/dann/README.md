@@ -89,7 +89,7 @@ ssh dann cat ~/.local/state/eve-wake/last.run
 ## The keeper's daily marker read
 
 [`keeper-marker-read.py`](keeper-marker-read.py) is the one command that asserts the host is
-healthy end to end — twenty checks covering the revision, the timers' last runs, the Tier 1
+healthy end to end — twenty-two checks covering the revision, the timers' last runs, the Tier 1
 mirror's sha256, the public surface, the firewall and the OVH service state, in one PASS/FAIL list
 with exit status. It runs **on the Mac, not here**, because the OVH credential lives only in the
 Mac's `sudo-secretspec`; see [`docs/keeper-daily-check.md`](../../docs/keeper-daily-check.md) for

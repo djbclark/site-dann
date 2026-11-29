@@ -1,6 +1,6 @@
 # The keeper's daily marker read
 
-One command, twenty assertions, one exit status:
+One command, twenty-two assertions, one exit status:
 
 ```bash
 <site-dann>/nixos/dann/keeper-marker-read.py            # --fetch to refresh deploy-dann first
@@ -39,14 +39,16 @@ timer was created** — this folds into the read the keeper already performs.
 | 10 | The Tier 1 live file is byte-identical to the repo mirror | sha256 of both files |
 | 11 | The host checkout can reach its origin at all (the fetch the mirror needs) | `git fetch origin main` |
 | 12 | The host checkout is **clean** (`status --porcelain` empty), **nothing is unpushed** (`ahead == 0`), and the branch line has not diverged; being behind is normal and only reported | `git status --porcelain[=-v1]` + `git rev-list --left-right --count` |
-| 13 | The only public listener port is 22 | `ss -tulpnH` |
-| 14 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
-| 15–16 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
-| 17 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
-| 18–19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
-| 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
+| 13 | The `eve-wake` watcher's last pass exited 0 | `~/.local/state/eve-wake/last.run` |
+| 14 | `eve-wake.timer` is active | `systemctl --user is-active eve-wake.timer` |
+| 15 | The only public listener port is 22 | `ss -tulpnH` |
+| 16 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
+| 17–18 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
+| 19 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
+| 20–21 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
+| 22 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 
-Item 20 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
+Item 22 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read
 `2026-12-01` where the install-time value was `2026-11-24`, which is the only evidence the API
 offers that automatic renewal actually happened.

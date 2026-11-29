@@ -65,6 +65,8 @@ echo "checkout_ab=$(git -C /home/dann/src/techno-euphora rev-list --left-right -
 echo "listeners=$(sudo -n ss -tulpnH 2>/dev/null | wc -l)"
 echo "listener_ports=$(sudo -n ss -tulpnH 2>/dev/null | awk '{print $5}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -un | tr '\n' ',')"
 echo "fw_ssh=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 22 -j nixos-fw-accept')"
+echo "eve_wake=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/eve-wake/last.run 2>/dev/null | tr '\n' ' ')"
+echo "eve_timer=$(systemctl --user is-active eve-wake.timer 2>/dev/null)"
 echo "fw_default_refuse=$(sudo -n iptables -S 2>/dev/null | grep -c -- '-A nixos-fw -j nixos-fw-log-refuse')"
 """
 
@@ -154,9 +156,11 @@ def main() -> int:
         "nixos-upgrade.timer succeeded",
         f"result={f.get('upgrade_result')} exit={f.get('upgrade_exit')} at={f.get('upgrade_when')}",
     )
+    pv_text = f.get("pv_line") or ""
+    pv_n = "".join(ch for ch in pv_text.split(":")[1].split(" ")[1]) if "checks" in pv_text else ""
     check(
-        f.get("pv_exit") == "0" and (f.get("pv_line") or "").startswith("PASS"),
-        "pool-verify PASS 18/18",
+        f.get("pv_exit") == "0" and pv_text.startswith("PASS"),
+        f"pool-verify PASS ({pv_n or '?'} checks)",
         f"{f.get('pv_ts')} {f.get('pv_line')} exit={f.get('pv_exit')}",
     )
     tm = f.get("tm_line", "")
@@ -198,6 +202,17 @@ def main() -> int:
         f.get("checkout_line", "").startswith("## main...origin/main") and ahead == 0 and dirty == "0",
         "host checkout clean and nothing unpushed (behind is normal)",
         f"ahead/behind={ahead_behind or '?'} dirty_paths={dirty} head={f.get('checkout_head')}",
+    )
+    eve = f.get("eve_wake", "")
+    check(
+        "exit=0" in eve,
+        "eve-wake watcher last pass clean",
+        eve.strip() or "no last.run (watcher never ran)",
+    )
+    check(
+        f.get("eve_timer") == "active",
+        "eve-wake.timer active",
+        f"is-active={f.get('eve_timer')}",
     )
     ports = f.get("listener_ports", "").strip(",")
     check(
