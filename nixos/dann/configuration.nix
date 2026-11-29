@@ -194,6 +194,13 @@
       # The operator's own key, so the box is never enterable ONLY by its builder. A home that
       # only one key can open is a single point of failure, and he paid for it.
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtqrJzIIPFly8MDXpLEZEJ2WArfc5lSiCHxGTJnL8DY djbclark@djbclarks-MacBook-Air.local"
+      # `defeat` pulls the off-host backup repository files FROM here (djbclark's ruling
+      # 2026-11-29: `defeat` is interim and carries no services, only stored files, so the pull
+      # runs there and this host holds no credential that can reach his Mac). `restrict` is enough
+      # and is deliberate: rsync needs no pty and no forwarding, and the direction of the
+      # credential is the point — this key buys `defeat` nothing it does not already have, while
+      # the reverse would let a root-equivalent VPS account read his entire home over sftp.
+      "restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBdb2pAbzcgwKAPwi6pZ+4OluAbhXPN4/4pUEI3XauU7 defeat-pull@defeat.local"
     ];
   };
   # No local password exists to type, so wheel must not demand one. This is what makes the
