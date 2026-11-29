@@ -57,8 +57,10 @@ echo "pv_ts=$(grep -oE 'pool-verify [0-9T:Z-]+' /var/lib/pool-verify/last 2>/dev
 echo "tm_line=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/tier1-mirror/last.run 2>/dev/null | tr '\n' ' ')"
 echo "chain_sha=$(sha256sum /home/dann/.local/state/handoffs/chains/standalone-a276/SESSION_LOG.md | cut -d' ' -f1)"
 echo "mirror_sha=$(sha256sum /home/dann/src/techno-euphora/agents/state/handoffs/standalone-a276/SESSION_LOG.md | cut -d' ' -f1)"
+echo "checkout_fetch=$(git -C /home/dann/src/techno-euphora fetch --quiet origin main 2>&1; echo rc=$?)"
 echo "checkout_line=$(git -C /home/dann/src/techno-euphora status --porcelain=v1 -b | head -1)"
 echo "checkout_head=$(git -C /home/dann/src/techno-euphora rev-parse --short HEAD)"
+echo "checkout_ab=$(git -C /home/dann/src/techno-euphora rev-list --left-right --count main...origin/main 2>/dev/null | tr '\t' '/')"
 echo "listeners=$(sudo -n ss -tulpnH 2>/dev/null | wc -l)"
 echo "listener_ports=$(sudo -n ss -tulpnH 2>/dev/null | awk '{print $5}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -un | tr '\n' ',')"
 echo "fw_ssh=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 22 -j nixos-fw-accept')"
@@ -168,10 +170,24 @@ def main() -> int:
         "Tier 1 live file == repo mirror",
         f"sha256={chain_sha[:16]}…" if chain_sha == mirror_sha else f"live={chain_sha[:16]}… mirror={mirror_sha[:16]}…",
     )
+    # The checkout assertion fetches first: comparing against a stale origin/main ref is how this
+    # reported PASS while the host was 4 commits behind (found 2026-11-29). A fetch that fails is
+    # itself a FAIL — it is what the mirror timer needs to push.
+    fetch = f.get("checkout_fetch", "")
+    ahead_behind = f.get("checkout_ab", "")
+    behind = None
+    if "/" in ahead_behind:
+        ahead_s, _, behind_s = ahead_behind.partition("/")
+        behind = int(behind_s) if behind_s.isdigit() else None
     check(
-        f.get("checkout_line", "").startswith("## main...origin/main"),
-        "host checkout clean and level with origin",
-        f"{f.get('checkout_line')} head={f.get('checkout_head')}",
+        "rc=0" in fetch,
+        "host checkout can reach origin (fetch works)",
+        fetch.strip() or "no output",
+    )
+    check(
+        f.get("checkout_line", "").startswith("## main...origin/main") and behind == 0,
+        "host checkout clean and level with its origin (after fetching)",
+        f"ahead/behind={ahead_behind or '?'} clean={f.get('checkout_line', '').startswith('## main')} head={f.get('checkout_head')}",
     )
     ports = f.get("listener_ports", "").strip(",")
     check(

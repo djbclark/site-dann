@@ -1,6 +1,6 @@
 # The keeper's daily marker read
 
-One command, nineteen assertions, one exit status:
+One command, twenty assertions, one exit status:
 
 ```bash
 <site-dann>/nixos/dann/keeper-marker-read.py            # --fetch to refresh deploy-dann first
@@ -37,15 +37,16 @@ timer was created** — this folds into the read the keeper already performs.
 | 8 | `pool-verify` PASS 18/18 | `/var/lib/pool-verify/last{,.exit}` |
 | 9 | `tier1-mirror` ran clean | `~/.local/state/tier1-mirror/last.run` |
 | 10 | The Tier 1 live file is byte-identical to the repo mirror | sha256 of both files |
-| 11 | The host checkout is clean and level with `origin/main` | `git status --porcelain=v1 -b` |
-| 12 | The only public listener port is 22 | `ss -tulpnH` |
-| 13 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
-| 14–15 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
-| 16 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
-| 17–18 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
-| 19 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
+| 11 | The host checkout can reach its origin at all (the fetch the mirror needs) | `git fetch origin main` |
+| 12 | The host checkout is clean and level with its origin **after fetching** — 0 behind | `git status -sb` + `git rev-list --left-right --count` |
+| 13 | The only public listener port is 22 | `ss -tulpnH` |
+| 14 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
+| 15–16 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
+| 17 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
+| 18–19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
+| 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 
-Item 19 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
+Item 20 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read
 `2026-12-01` where the install-time value was `2026-11-24`, which is the only evidence the API
 offers that automatic renewal actually happened.
@@ -74,6 +75,13 @@ nothing."*
 > **And if a future assertion seems to need a credential on the host, that is a stop-and-ask, never
 > a deployment.** The reason this design has no new secret is that the premise was checked rather
 > than complied with.
+
+**Why item 12 fetches first (found 2026-11-29).** The assertion used to read
+`git status --porcelain=v1 -b` and call a clean tree "level with origin" — while the host checkout was
+**33 commits behind**, because the `origin/main` ref was stale. It reported PASS, which is the failure
+mode these assertions exist to prevent. It now fetches, then compares
+`git rev-list --left-right --count main...origin/main` and requires `0` behind; a fetch that fails is
+its own FAIL, because that fetch is what the Tier 1 mirror timer needs in order to push.
 
 ## What it deliberately does not do
 
