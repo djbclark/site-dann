@@ -127,6 +127,30 @@ no `refresh_token_expires_in`, so the token does not expire.
    in the session that sees it, through `peer_mail.py` and `hermes-ping`, so there is no second
    notification path to drift out of date.
 
+## What the read cannot see, and the keeper checks by eye
+
+Two things are outside the script on purpose, and both are one command rather than an assertion:
+
+1. **The host advisory seat's drafts directory**
+   (`/home/dann/.local/state/correspondence-drafts/`, Dann 9's standing watch, 2026-11-29). An
+   advisory seat that stops answering looks identical to one with nothing to answer, so the keeper
+   looks at *age*, not count: a draft older than the last day or two with nothing newer means the seat
+   is producing nothing, and that is a finding to report rather than noise to ignore. Files that are
+   not drafts are named in their own first line — `ack-acct-4d19c7.md` in that directory is the
+   keepership's Phase B acceptance artifact, cited in the goal document §12, and is **not** an
+   unanswered draft; do not triage it as one and do not delete it while the record cites it.
+   ```bash
+   ssh dann 'ls -lt /home/dann/.local/state/correspondence-drafts/ | head'
+   ```
+2. **Whether the off-host backup module is armed.** `dann.backup.enable` is `false` today and the
+   timers do not exist, so a green read says nothing about backups — and must not be read as if it
+   did. When the module is enabled, a freshness assertion for `/var/lib/dann-backup/*.last` goes into
+   `keeper-marker-read.py` **in the same change**, because a green daily read over a backup that has
+   never run is a worse lie than a missing backup: it looks like evidence.
+   ```bash
+   ssh dann 'systemctl list-timers "*backup*" --no-pager; ls -l /var/lib/dann-backup/ 2>&1 | head'
+   ```
+
 ## Authoring note (who the commits are from)
 
 Entity content in this repo is authored `Dann <technoeuphora@gmail.com>`. This repo has **no
