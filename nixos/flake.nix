@@ -57,6 +57,16 @@
     inputs.nixpkgs.follows = "nixpkgs";
   };
 
+  # paseo-nix: the Paseo daemon (the agent workspace) and its NixOS module. Restored 2026-11-29
+  # after being pruned at the split — it was only ever used by vps-primary, and this host now has its
+  # own reason for it: Phase A of docs/entity-home/GOAL_thought-threads-on-the-host.md, so the
+  # entity's plurality stops depending on the operator's laptop being awake.
+  #
+  # Built by Forgejo CI (forgejo.mit.edu/djbclark/paseo-nix), pinned by flake.lock like everything else.
+  # NO `inputs.nixpkgs.follows = "nixpkgs"` HERE: the package is the upstream npm release packed into a
+  # hash-pinned tarball, and the module is what this host consumes (`nixosModules.default`).
+  inputs.paseo-nix.url = "git+https://forgejo.mit.edu/djbclark/paseo-nix";
+
   outputs =
     {
       self,
@@ -65,6 +75,7 @@
       hermes-agent,
       sops-nix,
       sudo-secretspec,
+      paseo-nix,
       ...
     }:
     {
@@ -78,6 +89,7 @@
         modules = [
           disko.nixosModules.disko
           sops-nix.nixosModules.sops
+          paseo-nix.nixosModules.default
           # `services.hermes-agent` — declared in ./dann/hermes.nix. Imported BEFORE the host
           # config so the host file can read `config.sops.secrets` paths it defines.
           hermes-agent.nixosModules.default
