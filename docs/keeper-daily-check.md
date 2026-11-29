@@ -94,6 +94,28 @@ its own FAIL, because that fetch is what the Tier 1 mirror timer needs in order 
    in the session that sees it, through `peer_mail.py` and `hermes-ping`, so there is no second
    notification path to drift out of date.
 
+## Authoring note (who the commits are from)
+
+Entity content in this repo is authored `Dann <technoeuphora@gmail.com>`. This repo has **no
+repo-local identity**, so commits made here otherwise inherit the operator's global identity and are
+misattributed — which happened to five keeper commits on 2026-11-28/29 (`a343328`, `7472c03`, `08c8c85`,
+`0541510`, `db3ab00`, all `Daniel JB Clark <djbclark@gmail.com>`).
+
+The fix that needs nothing outside this claim is per-commit environment, which git honours over repo
+config for both author and committer:
+
+```bash
+GIT_AUTHOR_NAME=Dann GIT_AUTHOR_EMAIL=technoeuphora@gmail.com \
+GIT_COMMITTER_NAME=Dann GIT_COMMITTER_EMAIL=technoeuphora@gmail.com \
+  git-commit-own "msg" <paths>
+```
+
+Do **not** set `user.name`/`user.email` in this repo to fix it: worktrees share one `.git/config`, so
+that edit lands in the shared checkout `~/ops/site-dann` — outside a keeper's claim (Dann 8,
+2026-11-29: *"the same belongs on the site-dann worktrees, but I am not touching `~/ops/site-dann`
+without djbclark's word"*). Once `technoeuphora` has push and the repo-local identity is set there,
+entity PRs should be **merge** commits, not squash, so the original author survives the merge.
+
 ## Reporting the result
 
 Silence is only correct for a green day with nothing changing (lead, 2026-11-28). Send a line to the
