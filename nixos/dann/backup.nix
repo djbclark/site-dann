@@ -10,8 +10,25 @@
 # than hidden. That is the cliff: silent corruption, a deletion noticed after a day, or an OVH
 # account failure is unrecoverable. This module adds an off-host repository per scope.
 #
-# THE INVARIANT THAT SHAPES EVERY LINE: **the remote is append-only.** `dann` may append and read;
-# it may never delete, overwrite or prune. So:
+# WHAT IS AND IS NOT GUARANTEED, because a successor must not read more into this than it says.
+# The design's non-negotiable invariant was **server-enforced append-only**, which was `rest-server`'s
+# job. djbclark ruled on 2026-11-29 that `defeat` is interim — it is about to stop being macOS — so it
+# carries **no services, only stored files**. Therefore: no append-only server exists yet, and nothing
+# that only stores files can enforce one. What this module still guarantees: it **never** prunes, never
+# initialises a remote, and never deletes; deletion authority lives on `defeat` with local paths. What it
+# does **not** guarantee: that a compromised `dann` could not damage the stored copy through its own
+# transport. The strong invariant moves to the NixOS + Incus rebuild, and until then the honest sentence
+# in any report is "an independent off-host copy", never "an append-only one".
+#
+# That interim shape also decides the credential direction. `defeat` **pulls** the repository files with
+# `rsync --ignore-existing` (no `--delete`); this host holds no credential that can reach djbclark's Mac,
+# and `dann`'s repository files are made group/other-readable after each run so the pull can read them.
+# They are restic ciphertext, so that costs no secrecy; the password is in sops, root-only.
+#
+# Two consequences follow, and they are why `repository` is a plain local path below rather than a URL:
+
+# THE INVARIANT THAT SHAPES EVERY LINE: `dann` may append and read; it may never delete, overwrite or
+# prune. So:
 #   * `pruneOpts = [ ]` and `initialize = false` on every entry here, deliberately, not by omission;
 #   * retention (`--keep-daily 14 --keep-weekly 8 --keep-monthly 6`) runs **off-host** with an
 #     administrative credential that does not exist on this machine;
@@ -115,7 +132,17 @@ let
 
   # Each entry owns exactly two sops names, both derived: two repositories must never share an
   # encryption password (§2 of the design) and a rename must not quietly keep the old secret.
-  secretsFor = repo: [ repo.passwordSecret repo.appendSecret ];
+  secretsFor = repo: [ repo.passwordSecret ] ++ lib.optional (repo.appendSecret != null) repo.appendSecret;
+
+  # Entries whose repository is a URL need the HTTP credential pair; the interim `defeat` shape is a
+  # local path and needs nothing but the encryption password.
+  httpRepos = lib.filterAttrs (_: repo: repo.appendSecret != null) cfg.repositories;
+
+  # A local-path repository is restic ciphertext on this host's own disk; the pull on `defeat` reads it
+  # as `dann`, so the directory and its files must be traversable. Nothing secret becomes exposed.
+  localRepoPaths = lib.mapAttrsToList
+    (name: repo: repo.repository)
+    (lib.filterAttrs (_: repo: lib.hasPrefix "/" repo.repository) cfg.repositories);
   allSecrets = lib.concatMap secretsFor (lib.attrValues cfg.repositories);
 
   # restic's own unit name, as the nixpkgs module spells it (it keys on the attrset name).
@@ -215,9 +242,13 @@ in
             description = "sops name of this repository's encryption password.";
           };
           appendSecret = mkOption {
-            type = types.str;
-            default = "RESTIC_APPEND_${upper name}";
-            description = "sops name of the scoped append-only HTTP credential for this repository.";
+            type = types.nullOr types.str;
+            default = null;
+            description = ''
+              sops name of the scoped HTTP credential, for a `rest:`-style remote. `null` — the default,
+              and the interim `defeat` shape — means the repository is a path this host writes itself and
+              no HTTP credential exists to leak.
+            '';
           };
           restUsername = mkOption {
             type = types.str;
@@ -280,7 +311,7 @@ in
       }));
       default = {
         continuity = {
-          repository = "rest:https://defeat.greyhound-sidemirror.ts.net:8000/dann-continuity/";
+          repository = "/var/backups/restic/dann-continuity";
           onCalendar = "*-*-* 04:00:00";
           # Entity continuity and non-secret host state. The staging directory is where the SQLite
           # copy and the immutable drill file land; the two live paths are backed up in place.
@@ -315,7 +346,7 @@ in
         };
 
         vault = {
-          repository = "rest:https://defeat.greyhound-sidemirror.ts.net:8000/dann-vault/";
+          repository = "/var/backups/restic/dann-vault";
           onCalendar = "*-*-* 05:00:00";
           # Runtime-mutable credentials and the hash-chained audit ledger. Staged paths only: nothing
           # here is read live, and the vault directory itself is 0700 sudo-secretspec.
@@ -355,12 +386,15 @@ in
           RESTIC_REST_USERNAME=${repo.restUsername}
           RESTIC_REST_PASSWORD=${config.sops.placeholder."${repo.appendSecret}"}
         '';
-      }) cfg.repositories;
+      }) httpRepos;
 
       systemd.tmpfiles.rules = [
         # 0750 root:dann — the markers are the operator's only view from outside, and they hold no
         # secret: timestamps, exit codes and SHA-256 hashes only.
         "d ${cfg.stateDir} 0750 root dann -"
+        # restic creates its repository directory 0700; the pull on `defeat` reads it as `dann`, so the
+        # parent is created here and the repository is re-permissioned after every run (see below).
+        "d /var/backups/restic 0755 root root -"
       ];
     }
 
@@ -369,7 +403,7 @@ in
       services.restic.backups = lib.mapAttrs' (name: repo: lib.nameValuePair "dann-${name}" {
       repository = repo.repository;
       passwordFile = config.sops.secrets."${repo.passwordSecret}".path;
-      environmentFile = config.sops.templates."dann-backup-${name}.env".path;
+      environmentFile = lib.mkIf (repo.appendSecret != null) config.sops.templates."dann-backup-${name}.env".path;
 
       # Initialised off-host only, pruned off-host only. Both are the append-only invariant; neither
       # is a default that can be flipped without breaking it.
@@ -407,6 +441,11 @@ in
         ${markerScript}/bin/dann-backup-marker finish ${lib.escapeShellArg cfg.stateDir} \
           ${lib.escapeShellArg repo.tag} "''${EXIT_STATUS:-1}"
         ${pkgs.coreutils}/bin/rm -rf ${lib.escapeShellArg (stagePath name)}
+      '' + lib.optionalString (lib.hasPrefix "/" repo.repository) ''
+        # Ciphertext, and somebody else's job to read: restic writes its repository 0700/0600, and the
+        # pull on `defeat` runs as `dann`. `|| true` because a permission fix must never turn a good
+        # backup into a failed unit — the pull reports its own failure.
+        ${pkgs.coreutils}/bin/chmod -R go+rX ${lib.escapeShellArg repo.repository} 2>/dev/null || true
       '';
       }) cfg.repositories;
     }
@@ -460,7 +499,7 @@ in
                   --tag ${lib.escapeShellArg repo.tag} \
                   --repository ${lib.escapeShellArg repo.repository} \
                   --password-file ${config.sops.secrets."${repo.passwordSecret}".path} \
-                  --env-file ${config.sops.templates."dann-backup-${name}.env".path} \
+                  --env-file ${lib.escapeShellArg (if repo.appendSecret != null then config.sops.templates."dann-backup-${name}.env".path else "")} \
                   --state-dir ${lib.escapeShellArg cfg.stateDir} \
                   --stage-path ${lib.escapeShellArg (stagePath name)} \
                   --spec ${specFile repo} \
