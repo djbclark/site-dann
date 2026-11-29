@@ -122,7 +122,8 @@ no `refresh_token_expires_in`, so the token does not expire.
    own on purpose, because the durable record is the message the keeper sends when something breaks.
 2. **No restore drill.** Restoring the OVH backup overwrites the host, and the provider gives one
    restore point — that belongs to the off-host backup work
-   (`docs/off-host-backup-design.md`), not to a daily read.
+   (`docs/off-host-backup-design.md`; append-only NOT enforced in the interim file-copy shape),
+   not to a daily read.
 3. **No wake, no alert.** It asserts and prints. Delivering a `FAIL` to anyone is the keeper's job
    in the session that sees it, through `peer_mail.py` and `hermes-ping`, so there is no second
    notification path to drift out of date.
@@ -142,9 +143,11 @@ Two things are outside the script on purpose, and both are one command rather th
    ```bash
    ssh dann 'ls -lt /home/dann/.local/state/correspondence-drafts/ | head'
    ```
-2. **Whether the off-host backup module is armed.** `dann.backup.enable` is `false` today and the
-   timers do not exist, so a green read says nothing about backups — and must not be read as if it
-   did. When the module is enabled, a freshness assertion for `/var/lib/dann-backup/*.last` goes into
+2. **Whether the off-host backup module is armed** — and, whenever that phrase is used, that
+   **append-only is NOT enforced**: `defeat` stores files and runs no service, so nothing there can
+   refuse a rewrite from this host (Dann 9's language ruling, 2026-11-29). `dann.backup.enable` is
+   `false` today and the timers do not exist, so a green read says nothing about backups — and must
+   not be read as if it did. When the module is enabled, a freshness assertion for `/var/lib/dann-backup/*.last` goes into
    `keeper-marker-read.py` **in the same change**, because a green daily read over a backup that has
    never run is a worse lie than a missing backup: it looks like evidence.
    ```bash
