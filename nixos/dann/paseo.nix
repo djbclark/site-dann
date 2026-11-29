@@ -14,6 +14,29 @@
 { config, lib, pkgs, ... }:
 
 {
+  # The harness's provider definition: clinepass is an OpenAI-compatible chat_completions endpoint, so
+  # opencode reaches it through its generic openai-compatible provider. No secret lives here — the key
+  # is read from the daemon's environment, which comes from sops above.
+  systemd.tmpfiles.rules = [
+    "d /home/dann/.config 0755 dann users -"
+    "d /home/dann/.config/opencode 0700 dann users -"
+    "C /home/dann/.config/opencode/opencode.json 0600 dann users - ${pkgs.writeText "opencode-clinepass.json" (builtins.toJSON {
+      "$schema" = "https://opencode.ai/config.json";
+      provider.clinepass = {
+        npm = "@ai-sdk/openai-compatible";
+        name = "Cline (technoeuphora)";
+        options = {
+          baseURL = "https://api.cline.bot/api/v1";
+          apiKey = "{env:CLINE_PASS_KEY_2_TE}";
+        };
+        models = {
+          "cline2-pass/deepseek-v4-flash" = { name = "DeepSeek V4 Flash (clinepass)"; };
+          "cline2-pass/deepseek-v4-pro" = { name = "DeepSeek V4 Pro (clinepass)"; };
+        };
+      };
+    })}"
+  ];
+
   services.paseo = {
     enable = true;
     # `package` is left to the module's default, which is the flake's own hash-pinned paseo-bin —
@@ -46,6 +69,18 @@
       pkgs.git
       pkgs.ripgrep
       pkgs.jq
+      # The harness a Phase B seat runs on. Paseo discovers provider binaries on this PATH, and
+      # nixpkgs ships it, so the install is declarative rather than an npm -g into a home directory
+      # that a rebuild would silently lose.
+      pkgs.opencode
     ];
+
+    # The clinepass key, handed to the daemon (and therefore to every agent) without ever putting the
+    # value in the Nix store. The sops-rendered file is ALREADY in `KEY=value` form — a pool secret's
+    # value is the whole `CLINE_PASS_KEY_2_TE=sk_…` line, not a bare key — so systemd can consume it as
+    # an EnvironmentFile directly. That is worth stating plainly: reading that file and using it as a
+    # credential without stripping the prefix yields a 401 that looks exactly like a dead key
+    # (2026-11-29, and I reported it as one).
+    environmentFile = config.sops.secrets.CLINE_PASS_KEY_2_TE.path;
   };
 }
