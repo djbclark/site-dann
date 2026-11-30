@@ -32,6 +32,9 @@
     # The host-side watcher for Eve's mailbox: declare + wake, never claim. Reads two sops secrets
     # and runs as a user timer, so it needs no root and no daemon.
     ./eve-wake.nix
+    # Its sibling for the `dann` role: tells the host-correspondent seat (found live by label) that
+    # mail is waiting, only when the seat is not mid-turn. No secrets; same user timer shape.
+    ./dann-wake.nix
     # Paseo: the agent daemon, loopback-bound and published on the tailnet only. Phase A of
     # docs/entity-home/GOAL_thought-threads-on-the-host.md — no seat is defined here.
     ./paseo.nix
@@ -197,8 +200,8 @@
   users.users.dann = {
     isNormalUser = true;
     description = "Dann (the entity)";
-    # Both user timers need the user manager to run with nobody logged in: `tier1-mirror` (installed by
-    # hand 2026-11-26, which needed `loginctl enable-linger` on the live host) and `eve-wake`. Declared
+    # All the user timers need the user manager to run with nobody logged in: `tier1-mirror` (installed by
+    # hand 2026-11-26, which needed `loginctl enable-linger` on the live host), `eve-wake` and `dann-wake`. Declared
     # here 2026-11-29 so a rebuilt host gets it instead of rediscovering the failure as "the timer never
     # fires".
     linger = true;

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""dann-wake — tell the host-correspondent seat when mail for role `dann` is waiting. Never claims.
+
+Exit 0: the pass ran and every new mail was announced (or there was none), or the seat is working
+        and the announcement was deliberately held back for the next pass.
+Exit 1: the fetch failed, no seat (or more than one) matched, or the send failed. The ids stay
+        unfired and the next run retries. Silence here means nothing happened, so every outcome is
+        written to state/last.run and never swallowed.
+
+What it deliberately does NOT do (any of these would be a second claimer and a lost message):
+  * it never runs `peer_mail.py drain` and never moves a file out of `dann/new/`;
+  * it never registers the role and never writes a heartbeat;
+  * it never delivers mail — the message is already in the repository. It only tells a seat where to
+    read it, and the seat is found live by label on every pass, never from a recorded agent id (an id
+    is an instance: `/new` or a replacement re-rolls it).
+"""
+import fcntl, json, os, re, subprocess, sys, tempfile, time
+from datetime import datetime, timezone
+
+# Paths and names are overridable so the script can be exercised off the host (scratch repo, fake
+# `paseo` on PATH, scratch state dir) instead of being trusted because it looks right.
+REPO = os.environ.get("DANN_WAKE_REPO", "/home/dann/src/techno-euphora")
+BOX = os.environ.get("DANN_WAKE_BOX", "agents/comm/mailboxes/dann/new")
+STATE = os.environ.get("DANN_WAKE_STATE", os.path.expanduser("~/.local/state/dann-wake"))
+FIRED = os.path.join(STATE, "fired")
+LAST = os.path.join(STATE, "last.run")
+PASEO = os.environ.get("DANN_WAKE_PASEO", "paseo")
+LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
+LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
+DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/correspondence-drafts/")
+CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec is 120 s
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+
+
+# BEGIN shared-fetch (byte-identical in eve-wake.py and dann-wake.py; a test asserts it)
+# Three writers fetch `origin main` in the same checkout: this watcher, its sibling and the keeper's
+# daily read. Two fetches racing on refs/remotes/origin/main fail with `cannot lock ref`, so every
+# fetch takes one exclusive flock, held only around the fetch itself. That one error, and only that
+# one, is retried (3 attempts, sleeping 5 s then 10 s between them, outside the lock); any other
+# failure fails at once. The whole phase is capped well inside the unit's 120 s timeout.
+FETCH_LOCK = os.environ.get("TE_FETCH_LOCK", "/home/dann/.local/state/techno-euphora-fetch.lock")
+FETCH_BACKOFF = tuple(float(x) for x in os.environ.get("TE_FETCH_BACKOFF", "5,10").split(","))
+FETCH_BUDGET_S = 80.0  # the whole fetch phase: lock waits, fetches and sleeps
+FETCH_TRY_S = 20.0     # one `git fetch`
+LOCK_WAIT_S = 10.0     # one wait for the lock
+LOCK_REF_ERROR = "cannot lock ref"
+
+
+def _fetch_once(remaining):
+    """One flock-guarded `git fetch`. Returns a CompletedProcess; a timeout or busy lock is rc 124."""
+    begun = time.monotonic()
+    os.makedirs(os.path.dirname(FETCH_LOCK), exist_ok=True)
+    cmd = ["git", "-C", REPO, "fetch", "--quiet", "origin", "main"]
+    with open(FETCH_LOCK, "a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() - begun >= min(LOCK_WAIT_S, remaining):
+                    return subprocess.CompletedProcess(cmd, 124, "", "fetch lock busy")
+                time.sleep(0.2)
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=max(1.0, min(FETCH_TRY_S, remaining - (time.monotonic() - begun))))
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(cmd, 124, "", "git fetch timed out")
+
+
+def fetch_origin_main():
+    start = time.monotonic()
+    tries = len(FETCH_BACKOFF) + 1
+    for n in range(tries):
+        done = _fetch_once(max(1.0, FETCH_BUDGET_S - (time.monotonic() - start)))
+        if done.returncode == 0 or LOCK_REF_ERROR not in (done.stderr or ""):
+            return done
+        if n == tries - 1 or time.monotonic() - start + FETCH_BACKOFF[n] >= FETCH_BUDGET_S:
+            return done
+        time.sleep(FETCH_BACKOFF[n])
+    return done
+# END shared-fetch
+
+
+def paseo(*args):
+    """Run the paseo CLI as an argv list (never a shell). A missing binary or a timeout is rc 127/124."""
+    try:
+        return subprocess.run([PASEO, *args], capture_output=True, text=True, timeout=CLI_TIMEOUT_S)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess([PASEO, *args], 127, "", "paseo not found")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([PASEO, *args], 124, "", "paseo timed out")
+
+
+def is_archived(agent):
+    # `paseo ls` without `-a` already leaves archived agents out; these keys are belt and braces for
+    # a CLI that starts reporting them.
+    return bool(agent.get("archived")) or bool(agent.get("archivedAt")) or agent.get("status") == "archived"
+
+
+def resolve_seat():
+    """Live lookup. Returns (seat_or_None, problem_or_None). Exactly one labelled, unarchived agent."""
+    listing = paseo("ls", "--json")
+    if listing.returncode != 0:
+        return None, f"paseo ls failed rc={listing.returncode}"
+    try:
+        agents = json.loads(listing.stdout)
+    except ValueError:
+        return None, "paseo ls unparseable"
+    if not isinstance(agents, list):
+        return None, "paseo ls unparseable"
+    seats = [a for a in agents
+             if isinstance(a, dict) and not is_archived(a)
+             and isinstance(a.get("labels"), dict) and a["labels"].get(LABEL_KEY) == LABEL_VALUE]
+    if not seats:
+        return None, "no seat"
+    if len(seats) > 1:
+        return None, f"ambiguous seat ({len(seats)})"
+    return seats[0], None
+
+
+def message(ids):
+    safe = [re.sub(r"[^A-Za-z0-9._-]", "?", i) for i in ids]
+    return (f"dann-wake: {len(ids)} unclaimed message(s) for role dann sit in origin/main "
+            f"{BOX}/ (ids: {', '.join(safe)}). Read them from the repository by absolute path, and "
+            f"write any reply as a draft to {DRAFTS}. Do not claim or drain, do not register the dann "
+            f"role, do not write to GitHub, do not answer a consent question meant for djbclark.\n")
+
+
+def send(seat_id, text):
+    """One `paseo send --no-wait`; the text goes through a file, never through argv."""
+    fd, path = tempfile.mkstemp(prefix="prompt-", suffix=".txt", dir=STATE)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        return paseo("send", "--no-wait", seat_id, "--prompt-file", path)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def read_fired():
+    if not os.path.exists(FIRED):
+        return set()
+    with open(FIRED) as fh:
+        return {line.strip() for line in fh if line.strip()}
+
+
+def write_fired(keep):
+    with open(FIRED, "w") as fh:
+        fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    fired = read_fired()
+
+    fetch = fetch_origin_main()
+    if fetch.returncode != 0:
+        record(1, f"fetch failed rc={fetch.returncode}: {(fetch.stderr or '').strip()[:200]}", 0, 0, [])
+        return 1
+
+    listing = git("ls-tree", "--name-only", f"origin/main:{BOX}/")
+    names = [n.strip() for n in listing.stdout.splitlines() if n.strip().endswith(".md")]
+    ids = [n[:-3] for n in names]
+    # Once the seat's mail is claimed it leaves new/ and this set shrinks, so `fired` is rewritten
+    # from the ids still present on every pass and cannot grow without bound.
+    todo = [i for i in ids if i not in fired]
+    still = [i for i in ids if i in fired]
+
+    if not todo:
+        write_fired(still)
+        record(0, "nothing new", len(ids), 0, [])
+        return 0
+
+    seat, problem = resolve_seat()
+    if seat is None:
+        write_fired(still)  # nothing new is marked fired: the next pass retries
+        record(1, problem, len(ids), 0, [])
+        return 1
+
+    before = str(seat.get("status"))
+    if before == "running":
+        write_fired(still)
+        record(0, "held: seat working", len(ids), 0, [], seat["id"], before)
+        return 0
+
+    done = send(seat["id"], message(todo))
+    if done.returncode != 0:
+        write_fired(still)  # the exit code is the whole record: stderr could carry anything
+        record(1, f"send failed rc={done.returncode}", len(ids), 0, [], seat["id"], before)
+        return 1
+
+    write_fired(still + todo)
+    record(0, f"woken={len(todo)} failed=0", len(ids), len(todo), todo, seat["id"], before)
+    return 0
+
+
+def record(code, detail, present, woken, ids, seat="none", seat_status_before="-"):
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(LAST, "w") as fh:
+        fh.write(f"timestamp={stamp}\nexit={code}\nunclaimed={present}\nwoken={woken}\n"
+                 f"ids={','.join(ids) if ids else '-'}\nstatus={detail}\n"
+                 f"seat={seat}\nseat_status_before={seat_status_before}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
