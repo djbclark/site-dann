@@ -40,6 +40,9 @@ in
   systemd.user.services.eve-wake = {
     description = "Wake Eve's webhook when new mail sits in her mailbox";
     path = [ pkgs.git pkgs.python3 ];
+    # Global user units start in every user manager, root's included (a long root ssh session starts
+    # user@0). Run only as `dann`: as root the pass would create root-owned files under /home/dann.
+    unitConfig.ConditionUser = "dann";
     environment = {
       # Python's TLS needs to know where the CA bundle is in a unit that has no login environment.
       SSL_CERT_FILE = config.security.pki.caBundle;

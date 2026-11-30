@@ -27,6 +27,9 @@
   systemd.user.services.dann-wake = {
     description = "Tell the host-correspondent seat when mail for role dann is waiting";
     path = [ pkgs.git pkgs.python3 config.services.paseo.package "/run/current-system/sw" ];
+    # Global user units start in every user manager, root's included (a long root ssh session starts
+    # user@0). Run only as `dann`: as root the pass would create root-owned files under /home/dann.
+    unitConfig.ConditionUser = "dann";
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${pkgs.python3}/bin/python3 /etc/dann-wake/dann-wake.py";

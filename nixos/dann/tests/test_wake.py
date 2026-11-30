@@ -603,6 +603,18 @@ class FetchHelper(unittest.TestCase):
         self.assertLess(mod.FETCH_BUDGET_S + 2 * 15, 120)
 
 
+class UnitFiles(unittest.TestCase):
+    def test_both_services_only_run_as_dann(self):
+        for name in ("dann-wake.nix", "eve-wake.nix"):
+            with self.subTest(unit=name):
+                with open(os.path.join(DANN, name)) as fh:
+                    text = fh.read()
+                self.assertIn('unitConfig.ConditionUser = "dann";', text)
+                # and it sits on the service, not on the timer
+                svc = text[text.index("systemd.user.services."):text.index("systemd.user.timers.")]
+                self.assertIn('unitConfig.ConditionUser = "dann";', svc)
+
+
 class SharedBlock(unittest.TestCase):
     def test_the_fetch_block_is_byte_identical_in_both_scripts(self):
         def block(path):
