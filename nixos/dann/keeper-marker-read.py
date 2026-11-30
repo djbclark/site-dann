@@ -46,6 +46,11 @@ echo "uptime_s=$(cut -d. -f1 /proc/uptime)"
 echo "load1=$(cut -d' ' -f1 /proc/loadavg)"
 echo "mem_avail_mb=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"
 echo "disk_pct=$(df --output=pcent / | tail -1 | tr -dc '0-9')"
+echo "disk_total_kb=$(df --output=size / | tail -1 | tr -dc '0-9')"
+# The off-host repositories' footprint. Reported every run and NOT a threshold of its own: nothing
+# prunes by design (djbclark 2026-11-30), so the number's job is to make growth visible before the
+# existing 90% disk assertion is the first thing to notice it.
+echo "backup_bytes=$(sudo -n du -sb /var/backups/restic 2>/dev/null | cut -f1)"
 echo "failed_system=$(systemctl --failed --no-legend | wc -l)"
 echo "failed_user=$(systemctl --user --failed --no-legend 2>/dev/null | wc -l)"
 echo "upgrade_result=$(systemctl show nixos-upgrade.service -p Result --value)"
@@ -244,7 +249,15 @@ def main() -> int:
         disk = int(f.get("disk_pct", "100"))
     except ValueError:
         disk = 100
-    check(disk < 90, "disk under 90%", f"root={disk}%")
+    backup_bytes = int(f.get("backup_bytes") or 0)
+    total_kb = int(f.get("disk_total_kb") or 0)
+    backup_pct = (backup_bytes / (total_kb * 1024) * 100) if total_kb else None
+    check(
+        disk < 90,
+        "disk under 90%",
+        f"root={disk}%"
+        + (f" backups={backup_bytes / 1e6:.1f}MB ({backup_pct:.2f}% of the filesystem)" if backup_pct is not None else ""),
+    )
     check(f.get("failed_system", "1") == "0", "no failed system units", f"count={f.get('failed_system')}")
     check(f.get("failed_user", "1") == "0", "no failed user units", f"count={f.get('failed_user')}")
     check(

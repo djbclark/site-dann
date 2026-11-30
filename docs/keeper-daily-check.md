@@ -32,7 +32,7 @@ timer was created** — this folds into the read the keeper already performs.
 | --- | --- | --- |
 | 1 | Host revision matches the `deploy-dann` head | `nixos-version --configuration-revision` vs local `origin/deploy-dann` |
 | 2 | Uptime, load, available memory reported | `/proc` |
-| 3 | Root filesystem under 90% | `df` |
+| 3 | Root filesystem under 90% — and the off-host repositories' footprint, reported with it | `df` + `du -sb /var/backups/restic` |
 | 4 | No failed system or user units | `systemctl --failed` |
 | 5 | `nixos-upgrade.timer` last run succeeded | `systemctl show nixos-upgrade.service -p Result -p ExecMainStatus` |
 | 6 | `pool-verify` PASS 18/18 | `/var/lib/pool-verify/last{,.exit}` |
@@ -63,6 +63,16 @@ only combination that means the copy is good; and the threshold is **26 h** — 
 comparison cannot drift apart. A missing or unparseable stamp is **unknown**, never "fresh":
 `age_hours()` returns `None` and the assertion fails, which is the same rule the rest of this file
 follows.
+
+**Why the backup footprint rides on the disk line and is not its own assertion (2026-11-30).** Nothing prunes:
+`pruneOpts = [ ]` is deliberate, and the off-host retention job the design describes does not exist, so the
+repositories grow by roughly one daily snapshot for ever — ~29 MB a day for `continuity` when this was written.
+djbclark's choice was to leave it unpruned until the NixOS + Incus rebuild, which changes the target anyway, and
+to **carry a growth line rather than build a threshold**. So the number is printed every run and the only
+threshold stays the 90% one: a second assertion here would fire on a normal state (growth is expected) and teach
+its reader to ignore the line that matters. The stated risk this accepts: at this rate the disk is years from
+full, but nothing would flag a sudden acceleration except the 90% assertion itself — so if the number ever looks
+wrong, that is the moment to decide retention, not later.
 
 Item 24 is the one that cost a wrong read once. A monthly plan's `expiration` is not a warning: it
 is the billing period. What is worth asserting is that the date **moved** — on 2026-11-28 it read
