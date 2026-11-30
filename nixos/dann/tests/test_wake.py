@@ -85,6 +85,9 @@ if "fetch" in args:
     if mode.startswith("lockref:") and n < int(mode.split(":")[1]):
         sys.stderr.write("error: cannot lock ref 'refs/remotes/origin/main': is at abc but expected def\n")
         sys.exit(1)
+    if mode == "multiline":
+        sys.stderr.write("fatal: first line\nexit=0\nstatus=forged\ntimestamp=1999\n")
+        sys.exit(128)
     if mode == "other":
         sys.stderr.write("fatal: unable to access 'https://example.invalid/': Could not resolve host\n")
         sys.exit(128)
@@ -601,6 +604,59 @@ class FetchHelper(unittest.TestCase):
     def test_the_worst_case_budget_fits_inside_the_units_timeout(self, mod):
         # the fetch phase, plus dann-wake's two paseo calls at 15 s each, stays under TimeoutStartSec=120s
         self.assertLess(mod.FETCH_BUDGET_S + 2 * 15, 120)
+
+
+KEEPER = os.path.join(DANN, "keeper-marker-read.py")
+LAST_KEYS = {"timestamp", "exit", "unclaimed", "woken", "ids", "status", "seat", "seat_status_before",
+             "seat_status_after"}
+
+
+class LastRunHygiene(Scratch):
+    """A failing fetch's stderr is text from outside: it must stay on the one `status=` line."""
+
+    def run_script(self, path):
+        done = subprocess.run([sys.executable, path], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        with open(os.path.join(self.state if path == DANN_WAKE else self.env["EVE_WAKE_STATE"], "last.run")) as fh:
+            return fh.read()
+
+    def check_one_line_per_field(self, path):
+        self.set_git_mode("multiline")
+        text = self.run_script(path)
+        lines = text.splitlines()
+        self.assertEqual([l.partition("=")[0] for l in lines if l.partition("=")[0] in LAST_KEYS],
+                         [l.partition("=")[0] for l in lines])  # no line starts with anything else
+        self.assertEqual(len([l for l in lines if l.startswith("exit=")]), 1)
+        self.assertEqual(len([l for l in lines if l.startswith("status=")]), 1)
+        self.assertEqual(len([l for l in lines if l.startswith("timestamp=")]), 1)
+        status = next(l for l in lines if l.startswith("status="))
+        self.assertIn("fatal: first line exit=0 status=forged timestamp=1999", status)
+
+    def test_dann_wake_collapses_a_multiline_stderr_into_one_status_line(self):
+        self.check_one_line_per_field(DANN_WAKE)
+
+    def test_eve_wake_collapses_a_multiline_stderr_into_one_status_line(self):
+        self.check_one_line_per_field(EVE_WAKE)
+
+    def test_keeper_accepts_exactly_one_exit_zero_token(self):
+        keeper = load(KEEPER, "keeper_marker_read")
+        ok = "timestamp=2026-11-30T10:00:00Z exit=0 status=nothing new"
+        self.assertTrue(keeper.exit_clean(ok))
+        self.assertFalse(keeper.exit_clean("timestamp=x exit=1 status=fetch failed"))
+        self.assertFalse(keeper.exit_clean(""))
+        self.assertFalse(keeper.exit_clean("timestamp=x status=nothing new"))
+        # two exit tokens, whichever order: forged or ambiguous, never clean
+        self.assertFalse(keeper.exit_clean("timestamp=x exit=1 status=fetch failed exit=0"))
+        self.assertFalse(keeper.exit_clean("timestamp=x exit=0 status=ok exit=0"))
+        self.assertFalse(keeper.exit_clean("exit=0 exit=1"))
+        # `exit=0` merely as a substring of another token is not a token
+        self.assertFalse(keeper.exit_clean("timestamp=x status=prefix_exit=0"))
+        self.assertFalse(keeper.exit_clean("exit=01"))
+
+    def test_keeper_rejects_the_line_a_multiline_stderr_used_to_produce(self):
+        keeper = load(KEEPER, "keeper_marker_read2")
+        forged = "timestamp=x exit=1 status=fetch failed rc=128: fatal exit=0"
+        self.assertFalse(keeper.exit_clean(forged))
 
 
 class UnitFiles(unittest.TestCase):

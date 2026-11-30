@@ -161,6 +161,9 @@ def main():
 
 def record(code, detail, present, woken, ids):
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # One line per field: a newline in `detail` (git's multi-line stderr) would otherwise add lines the
+    # keeper's grep could take for `exit=`, `timestamp=` or `status=`.
+    detail = " ".join(str(detail).split())
     with open(LAST, "w") as fh:
         fh.write(f"timestamp={stamp}\nexit={code}\nunclaimed={present}\nwoken={woken}\n"
                  f"ids={','.join(ids) if ids else '-'}\nstatus={detail}\n")

@@ -123,6 +123,15 @@ BACKUP_FRESH_HOURS = 26.0
 DANN_WAKE_FRESH_MIN = 20.0
 
 
+def exit_clean(line: str) -> bool:
+    """True when a watcher's last.run line carries exactly one `exit=` token and it is `exit=0`.
+
+    A second token (a stray `exit=0` inside a status text, say) makes the line ambiguous, so it fails.
+    """
+    tokens = [w for w in line.split() if w.startswith("exit=")]
+    return tokens == ["exit=0"]
+
+
 def age_hours(stamp: str) -> float | None:
     """Age in hours of an ISO-8601 `...Z` timestamp, or None if it is absent or unparseable.
 
@@ -335,7 +344,7 @@ def main() -> int:
     )
     eve = f.get("eve_wake", "")
     check(
-        "exit=0" in eve,
+        exit_clean(eve),
         "eve-wake watcher last pass clean",
         eve.strip() or "no last.run (watcher never ran)",
     )
@@ -350,7 +359,7 @@ def main() -> int:
     dw_stamp = next((w[len("timestamp="):] for w in dw.split() if w.startswith("timestamp=")), "")
     dw_age = age_hours(dw_stamp)
     check(
-        "exit=0" in dw.split() and dw_age is not None and dw_age * 60 < DANN_WAKE_FRESH_MIN,
+        exit_clean(dw) and dw_age is not None and dw_age * 60 < DANN_WAKE_FRESH_MIN,
         f"dann-wake watcher last pass clean and fresh (<{DANN_WAKE_FRESH_MIN:g}min)",
         (dw.strip() or "no last.run (watcher never ran)")
         + ("" if dw_age is None else f" age={dw_age * 60:.0f}min"),
