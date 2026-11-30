@@ -36,6 +36,7 @@ FETCH_BUDGET_S = 80.0  # the whole fetch phase: lock waits, fetches and sleeps
 FETCH_TRY_S = 20.0     # one `git fetch`
 LOCK_WAIT_S = 10.0     # one wait for the lock
 LOCK_REF_ERROR = "cannot lock ref"
+RETRYABLE = (LOCK_REF_ERROR, "fetch lock busy")  # a busy lock is the same race, seen from outside git
 
 
 def _fetch_once(remaining):
@@ -64,7 +65,7 @@ def fetch_origin_main():
     tries = len(FETCH_BACKOFF) + 1
     for n in range(tries):
         done = _fetch_once(max(1.0, FETCH_BUDGET_S - (time.monotonic() - start)))
-        if done.returncode == 0 or LOCK_REF_ERROR not in (done.stderr or ""):
+        if done.returncode == 0 or not any(e in (done.stderr or "") for e in RETRYABLE):
             return done
         if n == tries - 1 or time.monotonic() - start + FETCH_BACKOFF[n] >= FETCH_BUDGET_S:
             return done
