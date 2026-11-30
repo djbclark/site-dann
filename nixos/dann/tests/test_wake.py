@@ -73,6 +73,10 @@ sys.exit(2)
 FAKE_GIT = r'''#!/usr/bin/env python3
 import os, sys
 args = sys.argv[1:]
+if "rev-parse" in args:
+    mf = os.path.join(os.environ["FAKE_GIT_DIR"], "mode")
+    if os.path.exists(mf) and open(mf).read().strip() == "noref":
+        sys.exit(1)  # origin/main does not exist, though the fetch "succeeded"
 if "fetch" in args:
     d = os.environ["FAKE_GIT_DIR"]
     cf = os.path.join(d, "count")
@@ -705,9 +709,11 @@ class FetchHelper(unittest.TestCase):
         self.assertEqual(seen, ["free"])
 
     @per_script
-    def test_the_worst_case_budget_fits_inside_the_units_timeout(self, mod):
-        # the fetch phase, plus dann-wake's two paseo calls at 15 s each, stays under TimeoutStartSec=120s
-        self.assertLess(mod.FETCH_BUDGET_S + 2 * 15, 120)
+    def test_the_fetch_phase_alone_fits_inside_the_smaller_unit_timeout(self, mod):
+        # eve-wake's unit has 120 s and needs room for its POSTs; dann-wake's whole-pass budget
+        # (240 s) is asserted in UnitFiles.test_dann_wakes_worst_case_pass_fits_inside_its_units_timeout.
+        self.assertLessEqual(mod.FETCH_BUDGET_S, 80)
+        self.assertLess(mod.FETCH_BUDGET_S, 120)
 
 
 KEEPER = os.path.join(DANN, "keeper-marker-read.py")
@@ -864,6 +870,50 @@ class PostWaitDefault(unittest.TestCase):
             mod = load(DANN_WAKE, "dann_wake_default_wait")
         self.assertEqual(mod.POST_WAIT_S, 30.0)
         self.assertLess(mod.FETCH_BUDGET_S + 3 * mod.CLI_TIMEOUT_S + mod.POST_WAIT_S + mod.CLI_TIMEOUT_S, 240)
+
+
+class RefAndAtomicity(Scratch):
+    def run_script(self, path, state):
+        done = subprocess.run([sys.executable, path], env=self.env, capture_output=True, text=True)
+        with open(os.path.join(state, "last.run")) as fh:
+            return done.returncode, fh.read()
+
+    def test_a_missing_origin_main_is_a_fetch_class_failure_in_both_scripts(self):
+        self.set_git_mode("noref")
+        for path, state in ((DANN_WAKE, self.state), (EVE_WAKE, self.env["EVE_WAKE_STATE"])):
+            with self.subTest(script=os.path.basename(path)):
+                rc, text = self.run_script(path, state)
+                self.assertEqual(rc, 1)
+                self.assertIn("status=origin/main missing after fetch", text)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_empty_mailbox_with_no_tree_still_reads_as_empty_in_both_scripts(self):
+        for path, state in ((DANN_WAKE, self.state), (EVE_WAKE, self.env["EVE_WAKE_STATE"])):
+            with self.subTest(script=os.path.basename(path)):
+                rc, text = self.run_script(path, state)
+                self.assertEqual(rc, 0)
+                self.assertIn("status=nothing new", text)
+                self.assertIn("unclaimed=0", text)
+
+    def test_write_fired_is_atomic_in_both_scripts(self):
+        for path in (DANN_WAKE, EVE_WAKE):
+            with self.subTest(script=os.path.basename(path)):
+                mod = load(path, "atomic_" + os.path.basename(path)[:-3].replace("-", "_"))
+                state = os.path.join(self.tmp, "atomic-" + os.path.basename(path))
+                os.makedirs(state)
+                mod.STATE, mod.FIRED = state, os.path.join(state, "fired")
+                mod.write_fired({"b", "a"})
+                with open(mod.FIRED) as fh:
+                    self.assertEqual(fh.read(), "a\nb\n")
+                with mock.patch.object(mod.os, "replace", side_effect=OSError("killed")):
+                    with self.assertRaises(OSError):
+                        mod.write_fired({"x"})
+                with open(mod.FIRED) as fh:  # the old content survives a failed write
+                    self.assertEqual(fh.read(), "a\nb\n")
+                self.assertEqual(os.listdir(state), ["fired"])  # no temp file left behind
+                mod.write_fired(set())
+                with open(mod.FIRED) as fh:
+                    self.assertEqual(fh.read(), "")
 
 
 class UnitFiles(unittest.TestCase):

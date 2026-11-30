@@ -6,7 +6,7 @@ Exit 1: the fetch failed, or at least one POST did not get a 2xx — the id stay
         next run retries. Silence here means nothing happened, so failures are logged to
         state/last.run and never swallowed.
 """
-import fcntl, json, os, re, ssl, subprocess, sys, time, urllib.request, urllib.error
+import fcntl, json, os, re, ssl, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from datetime import datetime, timezone
 
 # Paths are overridable so the script can be exercised off the host (a dry run against a scratch
@@ -29,7 +29,8 @@ def git(*args):
 # daily read. Two fetches racing on refs/remotes/origin/main fail with `cannot lock ref`, so every
 # fetch takes one exclusive flock, held only around the fetch itself. That one error, and only that
 # one, is retried (3 attempts, sleeping 5 s then 10 s between them, outside the lock); any other
-# failure fails at once. The whole phase is capped well inside the unit's 120 s timeout.
+# failure fails at once. The whole phase is capped at FETCH_BUDGET_S, well inside either unit's
+# TimeoutStartSec.
 FETCH_LOCK = os.environ.get("TE_FETCH_LOCK", "/home/dann/.local/state/techno-euphora-fetch.lock")
 FETCH_BACKOFF = tuple(float(x) for x in os.environ.get("TE_FETCH_BACKOFF", "5,10").split(","))
 FETCH_BUDGET_S = 80.0  # the whole fetch phase: lock waits, fetches and sleeps
@@ -124,8 +125,18 @@ def subject_of(name):
 
 
 def write_fired(keep):
-    with open(FIRED, "w") as fh:
-        fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+    """Atomic: a temp file in STATE, then os.replace, so a kill mid-write cannot empty `fired`."""
+    fd, tmp = tempfile.mkstemp(prefix="fired-", dir=STATE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+        os.replace(tmp, FIRED)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def main():
@@ -140,6 +151,10 @@ def main():
         record(1, f"fetch failed rc={fetch.returncode}: {scrub(fetch.stderr)}", 0, 0, [])
         return 1
 
+    if git("rev-parse", "--verify", "-q", "origin/main").returncode != 0:
+        record(1, "origin/main missing after fetch", 0, 0, [])  # a fetch-class failure, not an empty box
+        return 1
+    # An empty mailbox has no tree, so a failing ls-tree on an existing origin/main reads as empty.
     listing = git("ls-tree", "--name-only", f"origin/main:{BOX}/")
     names = [n.strip() for n in listing.stdout.splitlines() if n.strip().endswith(".md")]
     ids = [n[:-3] for n in names]

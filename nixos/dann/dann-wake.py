@@ -52,7 +52,8 @@ def git(*args):
 # daily read. Two fetches racing on refs/remotes/origin/main fail with `cannot lock ref`, so every
 # fetch takes one exclusive flock, held only around the fetch itself. That one error, and only that
 # one, is retried (3 attempts, sleeping 5 s then 10 s between them, outside the lock); any other
-# failure fails at once. The whole phase is capped well inside the unit's 120 s timeout.
+# failure fails at once. The whole phase is capped at FETCH_BUDGET_S, well inside either unit's
+# TimeoutStartSec.
 FETCH_LOCK = os.environ.get("TE_FETCH_LOCK", "/home/dann/.local/state/techno-euphora-fetch.lock")
 FETCH_BACKOFF = tuple(float(x) for x in os.environ.get("TE_FETCH_BACKOFF", "5,10").split(","))
 FETCH_BUDGET_S = 80.0  # the whole fetch phase: lock waits, fetches and sleeps
@@ -232,8 +233,18 @@ def read_fired():
 
 
 def write_fired(keep):
-    with open(FIRED, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+    """Atomic: a temp file in STATE, then os.replace, so a kill mid-write cannot empty `fired`."""
+    fd, tmp = tempfile.mkstemp(prefix="fired-", dir=STATE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+        os.replace(tmp, FIRED)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def main():
@@ -249,6 +260,10 @@ def main():
     # peer_mail's alphabet are announced; any other `.md` name (whitespace, non-ASCII, control
     # characters) is counted as skipped and shown in last.run, never dropped silently.
     global SKIPPED
+    if git("rev-parse", "--verify", "-q", "origin/main").returncode != 0:
+        record(1, "origin/main missing after fetch", 0, 0, [])  # a fetch-class failure, not an empty box
+        return 1
+    # An empty mailbox has no tree, so a failing ls-tree on an existing origin/main reads as empty.
     listing = git("ls-tree", "-z", "--name-only", f"origin/main:{BOX}/")
     names = [n for n in listing.stdout.split("\0") if n.endswith(".md")]
     ids = [n[:-3] for n in names if ID_RE.fullmatch(n[:-3])]
