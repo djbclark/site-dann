@@ -210,9 +210,13 @@ in
   # SIGTERM with no planned-stop marker as an external kill and exits 1 (gateway/run.py
   # `_start_gateway_make_shutdown_signal_handler`), so every stop logged status=1/FAILURE. Upstream's
   # own `hermes gateway install` unit marks it with this same ExecStop (hermes_cli/gateway.py
-  # `generate_systemd_unit`) but the NixOS module omits it. ExecStop runs only for a stop systemd
-  # orders, never when the process dies on its own, so a real crash or an external kill still fails.
-  # `-` ignores a failure of the helper itself, as upstream does; it always exits 0 anyway.
+  # `generate_systemd_unit`) but the NixOS module omits it. ExecStop ALSO runs after a crash or an
+  # external kill (systemd.service(5)); it is harmless then only because systemd has unset $MAINPID
+  # and the helper deliberately has no PID-file fallback, so a real crash still fails. Never pass it
+  # a PID argument or add a fallback: that would mark a dead or reused PID's stop as planned.
+  # `-P` keeps the cwd (the agent's writable workspace) off sys.path, so a stray utils.py there
+  # cannot shadow the helper's imports. `-` ignores a failure of the helper itself, as upstream
+  # does; it always exits 0 anyway.
   systemd.services.hermes-agent.serviceConfig.ExecStop =
-    "-${config.services.hermes-agent.package.hermesVenv}/bin/python3 -m gateway.systemd_stop_mark";
+    "-${config.services.hermes-agent.package.hermesVenv}/bin/python3 -P -m gateway.systemd_stop_mark";
 }
