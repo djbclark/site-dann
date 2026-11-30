@@ -62,7 +62,9 @@ echo "pv_ts=$(grep -oE 'pool-verify [0-9T:Z-]+' /var/lib/pool-verify/last 2>/dev
 echo "tm_line=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/tier1-mirror/last.run 2>/dev/null | tr '\n' ' ')"
 echo "chain_sha=$(sha256sum /home/dann/.local/state/handoffs/chains/standalone-a276/SESSION_LOG.md | cut -d' ' -f1)"
 echo "mirror_sha=$(sha256sum /home/dann/src/techno-euphora/agents/state/handoffs/standalone-a276/SESSION_LOG.md | cut -d' ' -f1)"
-echo "checkout_fetch=$(git -C /home/dann/src/techno-euphora fetch --quiet origin main 2>&1; echo rc=$?)"
+# The same lock the two wake watchers take around their fetch: three writers on one origin/main ref
+# otherwise race into `cannot lock ref`. `-w 60` bounds the wait; a lock that never frees fails here.
+echo "checkout_fetch=$(mkdir -p /home/dann/.local/state; flock -w 60 /home/dann/.local/state/techno-euphora-fetch.lock git -C /home/dann/src/techno-euphora fetch --quiet origin main 2>&1; echo rc=$?)"
 echo "checkout_line=$(git -C /home/dann/src/techno-euphora status --porcelain=v1 -b | head -1)"
 echo "checkout_dirty=$(git -C /home/dann/src/techno-euphora status --porcelain=v1 | wc -l)"
 echo "checkout_head=$(git -C /home/dann/src/techno-euphora rev-parse --short HEAD)"
@@ -76,6 +78,8 @@ echo "udp_41641_accepted=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport
 echo "fw_ssh=$(sudo -n iptables -S 2>/dev/null | grep -c -- '--dport 22 -j nixos-fw-accept')"
 echo "eve_wake=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/eve-wake/last.run 2>/dev/null | tr '\n' ' ')"
 echo "eve_timer=$(systemctl --user is-active eve-wake.timer 2>/dev/null)"
+echo "dann_wake=$(grep -E '^(timestamp|exit|status)=' /home/dann/.local/state/dann-wake/last.run 2>/dev/null | tr '\n' ' ')"
+echo "dann_timer=$(systemctl --user is-active dann-wake.timer 2>/dev/null)"
 # The off-host copies' published markers (the backup module's `marker.sh`). `<tag>.last` is written
 # ONLY on a successful run and is deliberately not blanked by a later failed attempt, so
 # "fresh and last exit 0" is the only honest green; the pair is what makes "has not run since
@@ -113,6 +117,10 @@ def read_host(host: str) -> dict[str, str]:
 # bounded retry. 26 h is one window of grace on top of that, and it is a named constant so the
 # assertion's label is measured by the same number it prints.
 BACKUP_FRESH_HOURS = 26.0
+
+# dann-wake runs every five minutes (+/- 45 s of jitter, and `Persistent`). Twenty minutes is four
+# missed passes: a watcher that "exited 0" an hour ago and has not run since is not clean.
+DANN_WAKE_FRESH_MIN = 20.0
 
 
 def age_hours(stamp: str) -> float | None:
@@ -335,6 +343,22 @@ def main() -> int:
         f.get("eve_timer") == "active",
         "eve-wake.timer active",
         f"is-active={f.get('eve_timer')}",
+    )
+    # dann-wake, unlike eve-wake's check above, also asserts the pass is recent: a held pass
+    # (`status=held: seat working`) exits 0 by design and counts as clean, but a stale last.run does not.
+    dw = f.get("dann_wake", "")
+    dw_stamp = next((w[len("timestamp="):] for w in dw.split() if w.startswith("timestamp=")), "")
+    dw_age = age_hours(dw_stamp)
+    check(
+        "exit=0" in dw.split() and dw_age is not None and dw_age * 60 < DANN_WAKE_FRESH_MIN,
+        f"dann-wake watcher last pass clean and fresh (<{DANN_WAKE_FRESH_MIN:g}min)",
+        (dw.strip() or "no last.run (watcher never ran)")
+        + ("" if dw_age is None else f" age={dw_age * 60:.0f}min"),
+    )
+    check(
+        f.get("dann_timer") == "active",
+        "dann-wake.timer active",
+        f"is-active={f.get('dann_timer')}",
     )
     ports = f.get("public_tcp_ports", "").strip(",")
     check(
