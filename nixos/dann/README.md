@@ -106,7 +106,7 @@ is `nixos/dann/dann-wake.py` (read into `/etc/dann-wake/dann-wake.py` with `buil
 | --- | --- |
 | Units | `dann-wake.service` (oneshot) + `dann-wake.timer` (user units, `*:2/5` so it is offset from `eve-wake`'s `*:0/5`, ±45 s, `Persistent`) |
 | Runs as | `dann`, via the user manager (same `linger` as the other timers) |
-| State | `~/.local/state/dann-wake/{fired,last.run,passes.log}`; `last.run` adds `seat=`, `seat_status_before=` and `seat_status_after=`. `last.run` is the latest pass only. `passes.log` keeps every pass as one JSON line, rotated once to `passes.log.1` past 5 MB. Read it with `jq`, never by grepping `key=value`, because `status` carries untrusted git stderr: `jq -c 'select(.woken > 0 or .seat != "none")' ~/.local/state/dann-wake/passes.log` |
+| State | `~/.local/state/dann-wake/{fired,last.run,passes.log}`; `last.run` adds `seat=`, `seat_status_before=` and `seat_status_after=`. `last.run` is the latest pass only. `passes.log` keeps every pass as one JSON line, rotated once to `passes.log.1` past 20 MB. Read it with `jq`, never by grepping `key=value`, because `status` carries untrusted git stderr. `-R`/`fromjson?` skips a line that a short write left partial: `jq -cR 'fromjson? | select(.woken > 0 or .seat != "none")' ~/.local/state/dann-wake/passes.log` |
 | Secrets | none — the `paseo` CLI as `dann` talks to the local daemon |
 
 **What it does:** `git fetch` + `git ls-tree --name-only origin/main agents/comm/mailboxes/dann/new/`; for

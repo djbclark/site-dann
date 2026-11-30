@@ -9,9 +9,10 @@ Exit 1: the fetch failed, no seat (or more than one) matched, the send failed, t
         written to state/last.run and never swallowed.
 
 state/last.run is the latest pass only; the next pass overwrites it. state/passes.log keeps every pass as
-one JSON line, append-only (rotated once to passes.log.1 past 5 MB), so the evidence for a wake
+one JSON line, append-only (rotated once to passes.log.1 past 20 MB), so the evidence for a wake
 (seat_status_before/after while the seat was working) outlives the next pass, a reboot and a watcher
-that was not running. Read it as JSON (`jq 'select(.woken > 0 or .seat != "none")'`), never by grepping
+that was not running. Read it as JSON, skipping any line a short write left partial
+(`jq -cR 'fromjson? | select(.woken > 0 or .seat != "none")'`), never by grepping
 `key=value`: the `status` text is not trusted.
 
 What it deliberately does NOT do (any of these would be a second claimer and a lost message):
@@ -33,8 +34,8 @@ FIRED = os.path.join(STATE, "fired")
 LAST = os.path.join(STATE, "last.run")
 PASSES = os.path.join(STATE, "passes.log")  # append-only JSON lines, one per pass; see append_pass()
 # Past this size the log is renamed to passes.log.1 (replacing any older .1) before the next append, so it
-# holds at most about 2x this. 5 MB is roughly a year of passes at 288 a day.
-PASSES_MAX_BYTES = int(os.environ.get("DANN_WAKE_PASSES_MAX_BYTES", str(5 * 1024 * 1024)))
+# holds at most about 2x this. At about 180 B a pass and 288 passes a day, 20 MB is about a year.
+PASSES_MAX_BYTES = int(os.environ.get("DANN_WAKE_PASSES_MAX_BYTES", str(20 * 1024 * 1024)))
 PASEO = os.environ.get("DANN_WAKE_PASEO", "paseo")
 LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
