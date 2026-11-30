@@ -161,6 +161,10 @@ def message(ids):
 SEND_STATUSES = ("idle", "closed")
 
 
+# After a send to a closed seat, the statuses that prove it came back.
+WOKEN_AFTER = ("initializing", "running", "idle")
+
+
 def sendable(seat):
     return seat.get("status") in SEND_STATUSES
 
@@ -274,9 +278,10 @@ def main():
         return 1
 
     after = status_after_send(seat["id"], wait=before == "closed")
-    if before == "closed" and after in ("closed", "unknown"):
-        # A send to a closed seat that leaves it closed woke nothing: a red is better than a false
-        # "woken". The ids stay unfired, so the next pass tries again.
+    if before == "closed" and after not in WOKEN_AFTER:
+        # A send to a closed seat counts as a wake only when the seat is then alive (an allowlist: still
+        # closed, `error`, unknown and missing all woke nothing). A red is better than a false "woken";
+        # the ids stay unfired, so the next pass tries again.
         write_fired(still)
         record(1, f"not woken: seat status {before} before, {after} after the send",
                len(ids), 0, [], seat["id"], before, after)

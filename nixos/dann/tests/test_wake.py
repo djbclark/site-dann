@@ -330,6 +330,32 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.last()["seat_status_after"], "unknown")
         self.assertEqual(self.fired(), set())
 
+    def test_closed_seat_whose_reopen_ends_in_error_is_not_woken(self):
+        self.env["DANN_WAKE_POST_WAIT_S"] = "0.5"
+        closed = [self.agent(SEAT1, "closed")]
+        self.set_ls_sequence([closed, closed, [self.agent(SEAT1, "error")]])
+        self.push_mail("m1")
+        self.assertEqual(self.wake(), 1)
+        last = self.last()
+        self.assertEqual(last["status"], "not woken: seat status closed before, error after the send")
+        self.assertEqual((last["seat_status_before"], last["seat_status_after"]), ("closed", "error"))
+        self.assertEqual(last["woken"], "0")
+        self.assertEqual(self.fired(), set())
+
+    def test_closed_seat_that_comes_back_in_each_alive_status_is_woken(self):
+        self.env["DANN_WAKE_POST_WAIT_S"] = "0.5"
+        for n, status in enumerate(("initializing", "running", "idle")):
+            with self.subTest(after=status):
+                closed = [self.agent(SEAT1, "closed")]
+                self.set_ls_sequence([closed, closed, [self.agent(SEAT1, status)]])
+                for f in ("ls_n",):
+                    if os.path.exists(os.path.join(self.paseo_dir, f)):
+                        os.remove(os.path.join(self.paseo_dir, f))
+                self.push_mail(f"w{n}")
+                self.assertEqual(self.wake(), 0)
+                self.assertEqual(self.last()["seat_status_after"], status)
+                self.assertIn(f"w{n}", self.fired())
+
     def test_idle_seat_records_before_and_after_without_waiting(self):
         self.set_ls_sequence([[self.agent(SEAT1, "idle")], [self.agent(SEAT1, "idle")],
                               [self.agent(SEAT1, "running")]])
