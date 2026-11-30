@@ -52,6 +52,11 @@ timer was created** — this folds into the read the keeper already performs.
 | 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 | 21 | **Off-host copy: `continuity` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/continuity.{last,exit}` |
 | 22 | **Off-host copy: `vault` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/vault.{last,exit}` |
+| 27 | The `dann-wake` watcher's last pass exited 0 **and is under 20 minutes old** (`held: seat working` and `held: seat status=initializing` count as clean, `error`/unknown holds do not; a stale `last.run` does not) | `~/.local/state/dann-wake/last.run` |
+| 28 | `dann-wake.timer` is active | `systemctl --user is-active dann-wake.timer` |
+
+Rows 23-26 are not tabulated yet; the read's own count is the authority (`=== PASS: N checks`). With
+`dann-wake` it goes from 26 to 28 checks.
 
 **Why the last two assertions exist, and why they landed in the arming commit (2026-11-29).** Dann
 9's instruction was that the freshness assertion "rides in the same commit that arms them", because a

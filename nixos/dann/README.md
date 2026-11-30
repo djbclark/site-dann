@@ -86,6 +86,56 @@ nothing; two mails produce exactly two POSTs.
 ssh dann cat ~/.local/state/eve-wake/last.run
 ```
 
+### The shared fetch lock (both watchers, and the keeper's read)
+
+Three writers fetch `origin main` in the host checkout: `eve-wake`, `dann-wake` and the keeper's daily
+read. Two fetches racing on `refs/remotes/origin/main` fail with `cannot lock ref`, so each takes an
+exclusive `flock` on `/home/dann/.local/state/techno-euphora-fetch.lock` (override `TE_FETCH_LOCK`), held
+only around the fetch. Only that one error is retried — three attempts, sleeping 5 s then 10 s between
+them, outside the lock — and any other fetch failure fails at once. The fetch phase is capped at 80 s, so
+a pass stays inside the unit's `TimeoutStartSec = 120s`. The block is identical in `eve-wake.py` and
+`dann-wake.py`; a test asserts it.
+
+## The `dann` role watcher (`dann-wake`)
+
+`dann-wake` is the same idea as `eve-wake`, pointed the other way: mail for role `dann` sat durable and
+unread whenever nobody opened the host's advisory seat. `nixos/dann/dann-wake.nix` declares it; the script
+is `nixos/dann/dann-wake.py` (read into `/etc/dann-wake/dann-wake.py` with `builtins.readFile`).
+
+| Item | Value |
+| --- | --- |
+| Units | `dann-wake.service` (oneshot) + `dann-wake.timer` (user units, `*:2/5` so it is offset from `eve-wake`'s `*:0/5`, ±45 s, `Persistent`) |
+| Runs as | `dann`, via the user manager (same `linger` as the other timers) |
+| State | `~/.local/state/dann-wake/{fired,last.run}`; `last.run` adds `seat=`, `seat_status_before=` and `seat_status_after=` |
+| Secrets | none — the `paseo` CLI as `dann` talks to the local daemon |
+
+**What it does:** `git fetch` + `git ls-tree --name-only origin/main agents/comm/mailboxes/dann/new/`; for
+ids it has not announced, it resolves the seat **live** from `paseo ls --json` (the one unarchived agent
+whose labels carry `ade.role=host-correspondent`; never a recorded agent id) and sends **one**
+`paseo send --no-wait <seat> --prompt-file <file>` naming every new id. The message tells the seat to read
+the mail from the repository, to write any reply as a draft to
+`/home/dann/.local/state/correspondence-drafts/`, not to claim, drain or register, not to write to GitHub,
+and not to answer a consent question meant for djbclark.
+
+| Situation | Exit | `last.run` status | Ids fired? |
+| --- | --- | --- | --- |
+| nothing new | 0 | `nothing new` | — |
+| seat `idle`, or `closed` and alive (`initializing`/`running`/`idle`) within 30 s after the send | 0 | `woken=N failed=0` | yes |
+| seat `closed` before the send and not alive after it (still `closed`, `error`, unreadable) | 1 | `not woken: seat status closed before, X after the send` | no |
+| seat `running` or `initializing` (transient) | 0 | `held: seat working` / `held: seat status=initializing` | no — retried next pass |
+| seat `error`, unknown or missing status | 1 | `held: seat status=X` | no — a hold that never ends must go red |
+| no labelled seat / more than one | 1 | `no seat` / `ambiguous seat (N)` | no |
+| `paseo ls` or `paseo send` fails | 1 | `paseo ls failed rc=N` / `send failed rc=N` (exit code only) | no |
+| fetch fails | 1 | `fetch failed rc=N: <first 200 chars of stderr>` | no |
+
+**What it never does:** drain, move a file out of `dann/new/`, register the role, write a heartbeat or
+deliver mail. `seat_status_before` is recorded because whether a send reopens a `closed` seat is not yet
+measured on the host.
+
+**Off-host tests:** `python3 -m unittest discover -s nixos/dann/tests -v` runs the real `dann-wake.py` and
+`eve-wake.py` against a scratch repository with a bare `origin`, a fake `paseo` and a fake `git` that
+injects fetch failures. Nothing there touches a daemon or the network.
+
 ## The OAuth consent face: `docs/` is a published site
 
 `docs/index.html` and `docs/privacy.html` are **not** internal notes — they are the public pages Google
