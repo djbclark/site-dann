@@ -6,7 +6,7 @@ Exit 1: the fetch failed, or at least one POST did not get a 2xx — the id stay
         next run retries. Silence here means nothing happened, so failures are logged to
         state/last.run and never swallowed.
 """
-import json, os, ssl, subprocess, sys, urllib.request, urllib.error
+import fcntl, json, os, ssl, subprocess, sys, time, urllib.request, urllib.error
 from datetime import datetime, timezone
 
 # Paths are overridable so the script can be exercised off the host (a dry run against a scratch
@@ -22,6 +22,55 @@ DEADLINE_S = 30
 
 def git(*args):
     return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+
+
+# BEGIN shared-fetch (byte-identical in eve-wake.py and dann-wake.py; a test asserts it)
+# Three writers fetch `origin main` in the same checkout: this watcher, its sibling and the keeper's
+# daily read. Two fetches racing on refs/remotes/origin/main fail with `cannot lock ref`, so every
+# fetch takes one exclusive flock, held only around the fetch itself. That one error, and only that
+# one, is retried (3 attempts, sleeping 5 s then 10 s between them, outside the lock); any other
+# failure fails at once. The whole phase is capped well inside the unit's 120 s timeout.
+FETCH_LOCK = os.environ.get("TE_FETCH_LOCK", "/home/dann/.local/state/techno-euphora-fetch.lock")
+FETCH_BACKOFF = tuple(float(x) for x in os.environ.get("TE_FETCH_BACKOFF", "5,10").split(","))
+FETCH_BUDGET_S = 80.0  # the whole fetch phase: lock waits, fetches and sleeps
+FETCH_TRY_S = 20.0     # one `git fetch`
+LOCK_WAIT_S = 10.0     # one wait for the lock
+LOCK_REF_ERROR = "cannot lock ref"
+
+
+def _fetch_once(remaining):
+    """One flock-guarded `git fetch`. Returns a CompletedProcess; a timeout or busy lock is rc 124."""
+    begun = time.monotonic()
+    os.makedirs(os.path.dirname(FETCH_LOCK), exist_ok=True)
+    cmd = ["git", "-C", REPO, "fetch", "--quiet", "origin", "main"]
+    with open(FETCH_LOCK, "a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() - begun >= min(LOCK_WAIT_S, remaining):
+                    return subprocess.CompletedProcess(cmd, 124, "", "fetch lock busy")
+                time.sleep(0.2)
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=max(1.0, min(FETCH_TRY_S, remaining - (time.monotonic() - begun))))
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(cmd, 124, "", "git fetch timed out")
+
+
+def fetch_origin_main():
+    start = time.monotonic()
+    tries = len(FETCH_BACKOFF) + 1
+    for n in range(tries):
+        done = _fetch_once(max(1.0, FETCH_BUDGET_S - (time.monotonic() - start)))
+        if done.returncode == 0 or LOCK_REF_ERROR not in (done.stderr or ""):
+            return done
+        if n == tries - 1 or time.monotonic() - start + FETCH_BACKOFF[n] >= FETCH_BUDGET_S:
+            return done
+        time.sleep(FETCH_BACKOFF[n])
+    return done
+# END shared-fetch
 
 
 def read_secret(name):
@@ -72,7 +121,7 @@ def main():
         with open(FIRED) as fh:
             fired = {line.strip() for line in fh if line.strip()}
 
-    fetch = git("fetch", "--quiet", "origin", "main")
+    fetch = fetch_origin_main()
     if fetch.returncode != 0:
         record(1, f"fetch failed rc={fetch.returncode}: {fetch.stderr.strip()[:200]}", 0, 0, [])
         return 1
