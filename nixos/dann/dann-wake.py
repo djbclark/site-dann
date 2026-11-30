@@ -29,6 +29,9 @@ LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
 DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/correspondence-drafts/")
 CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec is 120 s
+# After a send to a `closed` seat, how long to wait for it to leave `closed` before calling the wake
+# "not woken" (a few seconds; the poll is 1 s).
+POST_WAIT_S = float(os.environ.get("DANN_WAKE_POST_WAIT_S", "5"))
 
 
 def git(*args):
@@ -130,13 +133,50 @@ def message(ids):
             f"role, do not write to GitHub, do not answer a consent question meant for djbclark.\n")
 
 
-def send(seat_id, text):
-    """One `paseo send --no-wait`; the text goes through a file, never through argv."""
+# Send only to a seat that is certainly between turns. An allowlist, not a denylist: `paseo ls` reports
+# initializing, idle, running, error and closed, and a status this script has never heard of must hold
+# the announcement back rather than risk a turn.
+SEND_STATUSES = ("idle", "closed")
+
+
+def sendable(seat):
+    return seat.get("status") in SEND_STATUSES
+
+
+def status_of(seat):
+    """The seat's status as a short, log-safe word (`missing` when there is none)."""
+    status = seat.get("status")
+    if not isinstance(status, str) or not status:
+        return "missing"
+    return re.sub(r"[^A-Za-z0-9._-]", "?", status)[:40]
+
+
+def held_detail(seat):
+    status = status_of(seat)
+    return "held: seat working" if status == "running" else f"held: seat status={status}"
+
+
+def deliver(text):
+    """Re-resolve the seat right before the send, re-check the allowlist on that fresh read, then send.
+
+    Returns ("sent", seat, done), ("held", seat, None) or ("failed", problem, None). The text goes
+    through a file, never through argv.
+    """
     fd, path = tempfile.mkstemp(prefix="prompt-", suffix=".txt", dir=STATE)
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
-        return paseo("send", "--no-wait", seat_id, "--prompt-file", path)
+        fresh, problem = resolve_seat()
+        if fresh is None:
+            return "failed", f"re-check before send: {problem}", None
+        if not sendable(fresh):
+            return "held", fresh, None
+        # `--behavior steer` on purpose: for a sender that is not an agent (a systemd timer) the CLI
+        # defaults to `interrupt`, which cancels a running turn. This paseo's ActiveTurnBehavior is only
+        # interrupt|steer (packages/protocol/src/messages.ts), so steer is the least harmful choice for
+        # the residual window between the re-check above and the send.
+        done = paseo("send", "--no-wait", "--behavior", "steer", fresh["id"], "--prompt-file", path)
+        return "sent", fresh, done
     finally:
         try:
             os.unlink(path)
@@ -184,29 +224,62 @@ def main():
         record(1, problem, len(ids), 0, [])
         return 1
 
-    before = str(seat.get("status"))
-    if before == "running":
+    before = status_of(seat)
+    if not sendable(seat):
         write_fired(still)
-        record(0, "held: seat working", len(ids), 0, [], seat["id"], before)
+        record(0, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
         return 0
 
-    done = send(seat["id"], message(todo))
+    outcome, seat, done = deliver(message(todo))
+    if outcome == "failed":
+        write_fired(still)
+        record(1, seat, len(ids), 0, [])
+        return 1
+    # `before` is the status the fresh read saw, the one the send was decided on.
+    before = status_of(seat)
+    if outcome == "held":  # the seat started a turn between the two reads
+        write_fired(still)
+        record(0, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
+        return 0
     if done.returncode != 0:
         write_fired(still)  # the exit code is the whole record: stderr could carry anything
-        record(1, f"send failed rc={done.returncode}", len(ids), 0, [], seat["id"], before)
+        record(1, f"send failed rc={done.returncode}", len(ids), 0, [], seat["id"], before, before)
+        return 1
+
+    after = status_after_send(seat["id"], wait=before == "closed")
+    if before == "closed" and after in ("closed", "unknown"):
+        # A send to a closed seat that leaves it closed woke nothing: a red is better than a false
+        # "woken". The ids stay unfired, so the next pass tries again.
+        write_fired(still)
+        record(1, f"not woken: seat status {before} before, {after} after the send",
+               len(ids), 0, [], seat["id"], before, after)
         return 1
 
     write_fired(still + todo)
-    record(0, f"woken={len(todo)} failed=0", len(ids), len(todo), todo, seat["id"], before)
+    record(0, f"woken={len(todo)} failed=0", len(ids), len(todo), todo, seat["id"], before, after)
     return 0
 
 
-def record(code, detail, present, woken, ids, seat="none", seat_status_before="-"):
+def status_after_send(seat_id, wait):
+    """Re-resolve the seat once after the send (`unknown` if that fails). With `wait`, poll for up to
+    POST_WAIT_S for it to leave `closed` first."""
+    deadline = time.monotonic() + POST_WAIT_S
+    while True:
+        fresh, _problem = resolve_seat()
+        after = "unknown" if fresh is None or fresh.get("id") != seat_id else status_of(fresh)
+        remaining = deadline - time.monotonic()
+        if not wait or after != "closed" or remaining <= 0:
+            return after
+        time.sleep(min(1.0, remaining))
+
+
+def record(code, detail, present, woken, ids, seat="none", seat_status_before="-", seat_status_after="-"):
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(LAST, "w") as fh:
         fh.write(f"timestamp={stamp}\nexit={code}\nunclaimed={present}\nwoken={woken}\n"
                  f"ids={','.join(ids) if ids else '-'}\nstatus={detail}\n"
-                 f"seat={seat}\nseat_status_before={seat_status_before}\n")
+                 f"seat={seat}\nseat_status_before={seat_status_before}\n"
+                 f"seat_status_after={seat_status_after}\n")
 
 
 if __name__ == "__main__":
