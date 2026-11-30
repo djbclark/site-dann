@@ -85,6 +85,14 @@ def fetch_origin_main():
             return done
         time.sleep(FETCH_BACKOFF[n])
     return done
+
+
+def scrub(text, limit=200):
+    """Fetch stderr for last.run: no URLs, no `user:pass@`, one line. The keeper prints last.run on the
+    Mac, and an `origin` URL that embeds a token can come back inside git's error text."""
+    text = re.sub(r"[^\s/@:]+:[^\s/@]+@", "<redacted>@", text or "")
+    text = re.sub(r"\w+://\S+", "<url>", text)
+    return " ".join(text.split())[:limit]
 # END shared-fetch
 
 
@@ -202,7 +210,7 @@ def main():
 
     fetch = fetch_origin_main()
     if fetch.returncode != 0:
-        record(1, f"fetch failed rc={fetch.returncode}: {(fetch.stderr or '').strip()[:200]}", 0, 0, [])
+        record(1, f"fetch failed rc={fetch.returncode}: {scrub(fetch.stderr)}", 0, 0, [])
         return 1
 
     listing = git("ls-tree", "--name-only", f"origin/main:{BOX}/")

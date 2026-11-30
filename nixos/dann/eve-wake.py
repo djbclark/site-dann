@@ -6,7 +6,7 @@ Exit 1: the fetch failed, or at least one POST did not get a 2xx — the id stay
         next run retries. Silence here means nothing happened, so failures are logged to
         state/last.run and never swallowed.
 """
-import fcntl, json, os, ssl, subprocess, sys, time, urllib.request, urllib.error
+import fcntl, json, os, re, ssl, subprocess, sys, time, urllib.request, urllib.error
 from datetime import datetime, timezone
 
 # Paths are overridable so the script can be exercised off the host (a dry run against a scratch
@@ -71,6 +71,14 @@ def fetch_origin_main():
             return done
         time.sleep(FETCH_BACKOFF[n])
     return done
+
+
+def scrub(text, limit=200):
+    """Fetch stderr for last.run: no URLs, no `user:pass@`, one line. The keeper prints last.run on the
+    Mac, and an `origin` URL that embeds a token can come back inside git's error text."""
+    text = re.sub(r"[^\s/@:]+:[^\s/@]+@", "<redacted>@", text or "")
+    text = re.sub(r"\w+://\S+", "<url>", text)
+    return " ".join(text.split())[:limit]
 # END shared-fetch
 
 
@@ -124,7 +132,7 @@ def main():
 
     fetch = fetch_origin_main()
     if fetch.returncode != 0:
-        record(1, f"fetch failed rc={fetch.returncode}: {fetch.stderr.strip()[:200]}", 0, 0, [])
+        record(1, f"fetch failed rc={fetch.returncode}: {scrub(fetch.stderr)}", 0, 0, [])
         return 1
 
     listing = git("ls-tree", "--name-only", f"origin/main:{BOX}/")

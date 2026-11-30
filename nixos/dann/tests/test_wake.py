@@ -88,6 +88,11 @@ if "fetch" in args:
     if mode == "multiline":
         sys.stderr.write("fatal: first line\nexit=0\nstatus=forged\ntimestamp=1999\n")
         sys.exit(128)
+    if mode == "secrets":
+        sys.stderr.write("fatal: unable to access 'https://user:ghp_TOKEN123@github.com/o/r.git/': 403\n"
+                         "retry ssh://deploy:hunter2@host:22/x then pw:SECRETPW@internal and "
+                         "https://ONLYTOKEN@example.org/p done\n")
+        sys.exit(128)
     if mode == "other":
         sys.stderr.write("fatal: unable to access 'https://example.invalid/': Could not resolve host\n")
         sys.exit(128)
@@ -637,6 +642,33 @@ class LastRunHygiene(Scratch):
 
     def test_eve_wake_collapses_a_multiline_stderr_into_one_status_line(self):
         self.check_one_line_per_field(EVE_WAKE)
+
+    def check_secrets_scrubbed(self, path):
+        self.set_git_mode("secrets")
+        text = self.run_script(path)
+        for leaked in ("TOKEN123", "hunter2", "SECRETPW", "ONLYTOKEN", "github.com", "example.org"):
+            self.assertNotIn(leaked, text)
+        status = next(l for l in text.splitlines() if l.startswith("status="))
+        self.assertIn("<url>", status)
+        self.assertIn("<redacted>@internal", status)
+        self.assertTrue(status.startswith("status=fetch failed rc=128: fatal: unable to access"))
+
+    def test_dann_wake_strips_urls_and_userinfo_from_fetch_stderr(self):
+        self.check_secrets_scrubbed(DANN_WAKE)
+
+    def test_eve_wake_strips_urls_and_userinfo_from_fetch_stderr(self):
+        self.check_secrets_scrubbed(EVE_WAKE)
+
+    def test_scrub_helper_in_both_scripts(self):
+        for path in (DANN_WAKE, EVE_WAKE):
+            with self.subTest(script=os.path.basename(path)):
+                mod = load(path, "scrub_" + os.path.basename(path)[:-3].replace("-", "_"))
+                self.assertEqual(mod.scrub(None), "")
+                self.assertEqual(mod.scrub("a\n\n b   c"), "a b c")
+                self.assertEqual(mod.scrub("x" * 500), "x" * 200)
+                self.assertEqual(mod.scrub("see http://a:b@h/p?q=1 now"), "see <url> now")
+                self.assertEqual(mod.scrub("u:p@h"), "<redacted>@h")
+                self.assertEqual(mod.scrub("git@github.com:o/r.git"), "git@github.com:o/r.git")
 
     def test_keeper_accepts_exactly_one_exit_zero_token(self):
         keeper = load(KEEPER, "keeper_marker_read")
