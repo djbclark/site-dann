@@ -28,6 +28,9 @@ DANN_WAKE = os.path.join(DANN, "dann-wake.py")
 EVE_WAKE = os.path.join(DANN, "eve-wake.py")
 REAL_GIT = shutil.which("git")
 BOX = "agents/comm/mailboxes/dann/new"
+SEAT1 = "00000000-0000-4000-8000-000000000001"
+SEAT2 = "00000000-0000-4000-8000-000000000002"
+SEAT9 = "00000000-0000-4000-8000-000000000009"
 
 FAKE_PASEO = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -158,7 +161,7 @@ class Scratch(unittest.TestCase):
             fh.write("x\n")
         self.commit_push("init", add=["README"])
         run([REAL_GIT, "clone", "-q", self.origin, self.repo], env=self.env)
-        self.set_ls([self.agent("seat-1", "idle")])
+        self.set_ls([self.agent(SEAT1, "idle")])
 
     # --- repository ---
     def commit_push(self, msg, add=(), remove=()):
@@ -255,9 +258,10 @@ class DannWakeScenarios(Scratch):
         sends = self.sends()
         self.assertEqual(len(sends), 1)
         argv = sends[0]["argv"]
-        self.assertEqual(argv[:5], ["send", "--no-wait", "--behavior", "steer", "seat-1"])
-        self.assertEqual(argv[5], "--prompt-file")
-        self.assertEqual(len(argv), 7)  # the message is in the file, never in argv
+        self.assertEqual(argv[:4], ["send", "--no-wait", "--behavior", "steer"])
+        self.assertEqual(argv[4], "--prompt-file")
+        self.assertEqual(argv[6:], ["--", SEAT1])  # the id is positional, after `--`
+        self.assertEqual(len(argv), 8)  # the message is in the file, never in argv
         prompt = sends[0]["prompt"]
         self.assertIn("dann-wake: 1 unclaimed message(s) for role dann", prompt)
         self.assertIn("m1", prompt)
@@ -267,7 +271,7 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.fired(), {"m1"})
         last = self.last()
         self.assertEqual((last["exit"], last["unclaimed"], last["woken"], last["ids"]), ("0", "1", "1", "m1"))
-        self.assertEqual((last["seat"], last["seat_status_before"]), ("seat-1", "idle"))
+        self.assertEqual((last["seat"], last["seat_status_before"]), (SEAT1, "idle"))
         self.assertIn("timestamp", last)
         # a second pass over the same mail sends nothing
         self.assertEqual(self.wake(), 0)
@@ -276,7 +280,7 @@ class DannWakeScenarios(Scratch):
 
     def test_closed_seat_that_comes_back_is_woken_and_both_statuses_are_recorded(self):
         self.env["DANN_WAKE_POST_WAIT_S"] = "3"
-        closed, idle = [self.agent("seat-1", "closed")], [self.agent("seat-1", "idle")]
+        closed, idle = [self.agent(SEAT1, "closed")], [self.agent(SEAT1, "idle")]
         # reads: first resolve, re-check before send, then two polls after the send
         self.set_ls_sequence([closed, closed, closed, idle])
         self.push_mail("m1")
@@ -289,7 +293,7 @@ class DannWakeScenarios(Scratch):
 
     def test_closed_seat_that_stays_closed_is_not_woken_and_exits_nonzero(self):
         self.env["DANN_WAKE_POST_WAIT_S"] = "0.5"
-        self.set_ls([self.agent("seat-1", "closed")])
+        self.set_ls([self.agent(SEAT1, "closed")])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 1)
         self.assertEqual(len(self.sends()), 1)  # it was tried
@@ -302,7 +306,7 @@ class DannWakeScenarios(Scratch):
 
     def test_closed_seat_that_vanishes_after_the_send_is_not_confirmed(self):
         self.env["DANN_WAKE_POST_WAIT_S"] = "0.5"
-        closed = [self.agent("seat-1", "closed")]
+        closed = [self.agent(SEAT1, "closed")]
         self.set_ls_sequence([closed, closed, []])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 1)
@@ -310,8 +314,8 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.fired(), set())
 
     def test_idle_seat_records_before_and_after_without_waiting(self):
-        self.set_ls_sequence([[self.agent("seat-1", "idle")], [self.agent("seat-1", "idle")],
-                              [self.agent("seat-1", "running")]])
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")], [self.agent(SEAT1, "idle")],
+                              [self.agent(SEAT1, "running")]])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         last = self.last()
@@ -319,7 +323,7 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(len(self.ls_calls()), 3)
 
     def test_held_pass_records_the_same_status_before_and_after(self):
-        self.set_ls([self.agent("seat-1", "initializing")])
+        self.set_ls([self.agent(SEAT1, "initializing")])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         last = self.last()
@@ -327,20 +331,20 @@ class DannWakeScenarios(Scratch):
                          ("initializing", "initializing"))
 
     def test_running_seat_is_held_and_not_fired_then_sent_when_idle(self):
-        self.set_ls([self.agent("seat-1", "running")])
+        self.set_ls([self.agent(SEAT1, "running")])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.fired(), set())
         self.assertEqual(self.last()["status"], "held: seat working")
         self.assertEqual(self.last()["seat_status_before"], "running")
-        self.set_ls([self.agent("seat-1", "idle")])
+        self.set_ls([self.agent(SEAT1, "idle")])
         self.assertEqual(self.wake(), 0)
         self.assertEqual(len(self.sends()), 1)
         self.assertEqual(self.fired(), {"m1"})
 
     def assert_held(self, status, expected_detail, seat_status_before):
-        self.set_ls([self.agent("seat-1", status)])
+        self.set_ls([self.agent(SEAT1, status)])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         self.assertEqual(self.sends(), [])
@@ -363,7 +367,7 @@ class DannWakeScenarios(Scratch):
         self.assert_held("a b\nexit=0", "held: seat status=a?b?exit?0", "a?b?exit?0")
 
     def test_missing_status_is_held(self):
-        agent = self.agent("seat-1", "idle")
+        agent = self.agent(SEAT1, "idle")
         del agent["status"]
         self.set_ls([agent])
         self.push_mail("m1")
@@ -372,14 +376,14 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.last()["status"], "held: seat status=missing")
 
     def test_null_status_is_held(self):
-        self.set_ls([self.agent("seat-1", None)])
+        self.set_ls([self.agent(SEAT1, None)])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.last()["seat_status_before"], "missing")
 
     def test_seat_that_goes_idle_to_running_between_the_two_reads_gets_no_send(self):
-        self.set_ls_sequence([[self.agent("seat-1", "idle")], [self.agent("seat-1", "running")]])
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")], [self.agent(SEAT1, "running")]])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         self.assertEqual(len(self.ls_calls()), 2)  # the re-read happened
@@ -389,12 +393,12 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(last["status"], "held: seat working")
         self.assertEqual(last["seat_status_before"], "running")  # what the fresh read saw
         # next pass: the seat is idle on every read and the mail goes out
-        self.set_ls_sequence([[self.agent("seat-1", "idle")]])
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")]])
         self.assertEqual(self.wake(), 0)
         self.assertEqual(len(self.sends()), 1)
 
     def test_seat_that_vanishes_between_the_two_reads_fails_and_does_not_send(self):
-        self.set_ls_sequence([[self.agent("seat-1", "idle")], []])
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")], []])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 1)
         self.assertEqual(self.sends(), [])
@@ -402,12 +406,38 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.last()["status"], "re-check before send: no seat")
 
     def test_send_goes_to_the_freshly_resolved_seat_with_explicit_steer(self):
-        self.set_ls_sequence([[self.agent("seat-1", "idle")], [self.agent("seat-2", "closed")],
-                              [self.agent("seat-2", "idle")]])
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")], [self.agent(SEAT2, "closed")],
+                              [self.agent(SEAT2, "idle")]])
         self.push_mail("m1")
         self.assertEqual(self.wake(), 0)
         argv = self.sends()[0]["argv"]
-        self.assertEqual(argv[:5], ["send", "--no-wait", "--behavior", "steer", "seat-2"])
+        self.assertEqual(argv[:4], ["send", "--no-wait", "--behavior", "steer"])
+        self.assertEqual(argv[-2:], ["--", SEAT2])
+
+    def assert_unparseable(self, agent, mail="m1"):
+        self.set_ls([agent])
+        self.push_mail(mail)
+        self.assertEqual(self.wake(), 1)
+        self.assertEqual(self.sends(), [])
+        self.assertEqual(self.fired(), set())
+        self.assertEqual(self.last()["status"], "paseo ls unparseable")
+        self.assertEqual(self.last()["exit"], "1")
+
+    def test_bad_seat_ids_are_unparseable_not_a_crash(self):
+        bad = ["-rf", "--help", "seat-1", "AAAAAAAA-0000-4000-8000-000000000001", SEAT1 + "\n", " " + SEAT1, SEAT1[:-1], "", 123, None,
+               ["x"], {"a": 1}]
+        for n, value in enumerate(bad):
+            with self.subTest(id=value):
+                if os.path.exists(os.path.join(self.paseo_dir, "calls.jsonl")):
+                    os.remove(os.path.join(self.paseo_dir, "calls.jsonl"))
+                agent = self.agent(SEAT1, "idle")
+                agent["id"] = value
+                self.assert_unparseable(agent, mail=f"m{n}")  # a fresh mail each time; never fired
+
+    def test_missing_seat_id_is_unparseable_not_a_crash(self):
+        agent = self.agent(SEAT1, "idle")
+        del agent["id"]
+        self.assert_unparseable(agent)
 
     def test_no_labelled_seat_fails_and_does_not_fire(self):
         self.set_ls([self.agent("a", "idle", role="lead"), self.agent("b", "idle", role=None),
@@ -419,9 +449,9 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(self.last()["status"], "no seat")
         self.assertEqual(self.last()["seat"], "none")
         # the seat appears: the same mail is retried and sent
-        self.set_ls([self.agent("seat-9", "idle")])
+        self.set_ls([self.agent(SEAT9, "idle")])
         self.assertEqual(self.wake(), 0)
-        self.assertEqual(self.sends()[0]["argv"][4], "seat-9")
+        self.assertEqual(self.sends()[0]["argv"][-1], SEAT9)
 
     def test_two_labelled_seats_are_ambiguous(self):
         self.set_ls([self.agent("a", "idle"), self.agent("b", "running")])

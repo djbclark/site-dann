@@ -28,6 +28,7 @@ PASEO = os.environ.get("DANN_WAKE_PASEO", "paseo")
 LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
 DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/correspondence-drafts/")
+SEAT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec is 120 s
 # After a send to a `closed` seat, how long to wait for it to leave `closed` before calling the wake
 # "not woken" (a few seconds; the poll is 1 s).
@@ -130,6 +131,11 @@ def resolve_seat():
         return None, "no seat"
     if len(seats) > 1:
         return None, f"ambiguous seat ({len(seats)})"
+    seat_id = seats[0].get("id")
+    # The id goes into argv: only a lowercase UUID string is accepted (never an option-like or
+    # non-string value), anything else is treated as a listing this script cannot trust.
+    if not isinstance(seat_id, str) or not SEAT_ID_RE.fullmatch(seat_id):
+        return None, "paseo ls unparseable"
     return seats[0], None
 
 
@@ -183,7 +189,8 @@ def deliver(text):
         # defaults to `interrupt`, which cancels a running turn. This paseo's ActiveTurnBehavior is only
         # interrupt|steer (packages/protocol/src/messages.ts), so steer is the least harmful choice for
         # the residual window between the re-check above and the send.
-        done = paseo("send", "--no-wait", "--behavior", "steer", fresh["id"], "--prompt-file", path)
+        # Options first, then `--`: the id is a positional argument and must never be read as an option.
+        done = paseo("send", "--no-wait", "--behavior", "steer", "--prompt-file", path, "--", fresh["id"])
         return "sent", fresh, done
     finally:
         try:
