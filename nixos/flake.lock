@@ -52,11 +52,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1793242612,
-        "narHash": "sha256-eoupGEdcm0Q3aWNtDFQluNXboZ7xdStzbxNQw7KNCIM=",
+        "lastModified": 1795980615,
+        "narHash": "sha256-qblDilFTAJEZh/Ztd/P95FqxpyRGtDkrOl3E5RPmehw=",
         "owner": "djbclark",
         "repo": "hermes-agent",
-        "rev": "86d66895f57fd29af33e053e782a72231009d4df",
+        "rev": "bb421d49dcdba4a7c5fa88dc2981df7504d79e95",
         "type": "github"
       },
       "original": {
@@ -104,11 +104,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1795258312,
-        "narHash": "sha256-IEuDsf80ubivfpidbRsIm30HVo7PZIdZt1stRsbaY4Y=",
+        "lastModified": 1795963614,
+        "narHash": "sha256-n1a5xx+EsopmJXtW7iCKm/ZdWxndx4FJT8ZFpGbvkXo=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "94c3211b0ee8ba969a3f12eb4aff8ba0f72971dd",
+        "rev": "9aa1957a97793db1ac0df0b9f6a9d1da286a24f9",
         "type": "github"
       },
       "original": {
@@ -120,11 +120,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1795745122,
-        "narHash": "sha256-Gja9/QSid9d+cZFxkfouWo1V75Sm04sSFXQ9ZpwERXs=",
+        "lastModified": 1795963614,
+        "narHash": "sha256-n1a5xx+EsopmJXtW7iCKm/ZdWxndx4FJT8ZFpGbvkXo=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "2ced669bc364aaadc953d5891c0d3edb6f521a00",
+        "rev": "9aa1957a97793db1ac0df0b9f6a9d1da286a24f9",
         "type": "github"
       },
       "original": {
@@ -240,11 +240,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794866654,
-        "narHash": "sha256-Y28AMB8lyKjASdJ0BVsR2AqR1cUsVuo8RVVpzHoECho=",
+        "lastModified": 1795471345,
+        "narHash": "sha256-2p8/wnENYHU2Z79Ir/rpq+V1sMI9mSD6xGAlvlbVBUY=",
         "owner": "Mic92",
         "repo": "sops-nix",
-        "rev": "7c637afdccdf9bcf35c4a2d67b58a77c1fd843a4",
+        "rev": "d5abe5e53200ad48254e8e6bd95e6cef94e66577",
         "type": "github"
       },
       "original": {
@@ -260,11 +260,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795290847,
-        "narHash": "sha256-SDyxeP8yYRfXfQrH9y4yCQEEmssCj/R20WwZCBv75ZA=",
+        "lastModified": 1795995303,
+        "narHash": "sha256-WgNNVopvJot8rHSUAPc5ExmJC/9GLrdkF5NYX/PiDjY=",
         "owner": "frdminc",
         "repo": "sudo-secretspec",
-        "rev": "52b9196119ad78ee8af9b74297ce28a079d22d22",
+        "rev": "d8de4b3a4a1cbb93a29885ec5b3380a98cc7d5c1",
         "type": "github"
       },
       "original": {
