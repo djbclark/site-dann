@@ -939,6 +939,53 @@ class UnitFiles(unittest.TestCase):
         self.assertLess(worst, int(m.group(1)))
 
 
+class PassLog(Scratch):
+    """state/passes.log keeps every pass: last.run is overwritten by the next one, so the evidence for a
+    wake (above all a pass that held for a WORKING seat) must not depend on someone reading it in time."""
+
+    def passes(self):
+        p = os.path.join(self.state, "passes.log")
+        if not os.path.exists(p):
+            return []
+        with open(p) as fh:
+            return [dict(f.split("=", 1) for f in line.rstrip("\n").split(" status=", 1)[0].split(" "))
+                    | {"status": line.rstrip("\n").split(" status=", 1)[1]} for line in fh]
+
+    def test_every_pass_appends_one_line_and_earlier_lines_survive(self):
+        self.assertEqual(self.wake(), 0)
+        self.set_ls([self.agent(SEAT1, "running")])
+        self.push_mail("m1")
+        self.assertEqual(self.wake(), 0)
+        self.set_ls([self.agent(SEAT1, "idle")])
+        self.assertEqual(self.wake(), 0)
+        log = self.passes()
+        self.assertEqual([p["status"] for p in log], ["nothing new", "held: seat working", "woken=1 failed=0"])
+        # The held pass is the one last.run no longer shows: the log is the only place it survives.
+        self.assertEqual(self.last()["status"], "woken=1 failed=0")
+        self.assertEqual((log[1]["seat"], log[1]["seat_status_before"], log[1]["seat_status_after"]),
+                         (SEAT1, "running", "running"))
+        self.assertEqual((log[2]["woken"], log[2]["ids"]), ("1", "m1"))
+
+    def test_the_log_line_matches_last_run_field_for_field(self):
+        self.set_ls_sequence([[self.agent(SEAT1, "idle")], [self.agent(SEAT1, "idle")],
+                              [self.agent(SEAT1, "running")]])
+        self.push_mail("m1")
+        self.assertEqual(self.wake(), 0)
+        (line,) = self.passes()
+        self.assertEqual(line, self.last())
+
+    def test_a_multiline_detail_stays_on_one_log_line(self):
+        self.set_git_mode("multiline")
+        self.assertEqual(self.wake(), 1)
+        with open(os.path.join(self.state, "passes.log")) as fh:
+            self.assertEqual(len(fh.read().splitlines()), 1)
+
+    def test_a_failed_append_is_shown_in_last_run_and_does_not_change_the_exit(self):
+        os.makedirs(os.path.join(self.state, "passes.log"))  # a directory: os.open for append fails
+        self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.last()["status"], "nothing new passes.log-append-failed=IsADirectoryError")
+
+
 class SharedBlock(unittest.TestCase):
     def test_the_fetch_block_is_byte_identical_in_both_scripts(self):
         def block(path):
