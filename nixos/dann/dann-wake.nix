@@ -36,8 +36,12 @@
       NoNewPrivileges = true;
       # No ProtectSystem/ProtectHome, no PrivateTmp: like eve-wake the fetch writes the host checkout's
       # .git, and the paseo CLI must reach the daemon exactly as an interactive `dann` shell does.
-      # The fetch phase is capped at 80 s inside this budget, the two CLI calls at 15 s each.
-      TimeoutStartSec = "120s";
+      # Worst case: the fetch phase (capped at 80 s), three CLI calls at 15 s each (resolve, re-resolve,
+      # send), then the post-send check of a closed seat (POST_WAIT_S, plus one CLI call that may start
+      # just before its deadline): 80 + 45 + 5 + 15 = 145 s. A pass killed after the send but before
+      # `fired` is written would wake the seat twice, so the budget leaves room. The timer is every
+      # 5 minutes and systemd never starts a oneshot that is still running, so passes cannot overlap.
+      TimeoutStartSec = "240s";
     };
   };
 

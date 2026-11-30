@@ -13,6 +13,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -796,6 +797,17 @@ class UnitFiles(unittest.TestCase):
                 # and it sits on the service, not on the timer
                 svc = text[text.index("systemd.user.services."):text.index("systemd.user.timers.")]
                 self.assertIn('unitConfig.ConditionUser = "dann";', svc)
+
+    def test_dann_wakes_worst_case_pass_fits_inside_its_units_timeout(self):
+        # A pass killed after the send but before `fired` is written wakes the seat twice, so the
+        # whole worst case must fit: fetch, resolve + re-resolve + send, then the closed-seat check
+        # (its wait plus one more `paseo ls` that may start just before the deadline).
+        with open(os.path.join(DANN, "dann-wake.nix")) as fh:
+            m = re.search(r'TimeoutStartSec = "(\d+)s";', fh.read())
+        self.assertIsNotNone(m)
+        mod = load(DANN_WAKE, "dann_wake_budget")
+        worst = mod.FETCH_BUDGET_S + 3 * mod.CLI_TIMEOUT_S + mod.POST_WAIT_S + mod.CLI_TIMEOUT_S
+        self.assertLess(worst, int(m.group(1)))
 
 
 class SharedBlock(unittest.TestCase):

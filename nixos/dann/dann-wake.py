@@ -29,7 +29,7 @@ LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
 DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/correspondence-drafts/")
 SEAT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec is 120 s
+CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec (240 s) covers the worst case
 # After a send to a `closed` seat, how long to wait for it to leave `closed` before calling the wake
 # "not woken" (a few seconds; the poll is 1 s).
 POST_WAIT_S = float(os.environ.get("DANN_WAKE_POST_WAIT_S", "5"))
