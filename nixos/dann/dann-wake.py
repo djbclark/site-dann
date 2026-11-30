@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """dann-wake — tell the host-correspondent seat when mail for role `dann` is waiting. Never claims.
 
-Exit 0: the pass ran and every new mail was announced (or there was none), or the seat is working
-        and the announcement was deliberately held back for the next pass.
-Exit 1: the fetch failed, no seat (or more than one) matched, or the send failed. The ids stay
+Exit 0: the pass ran and every new mail was announced (or there was none), or the seat is in a
+        transient status (running, initializing) and the announcement was deliberately held back.
+Exit 1: the fetch failed, no seat (or more than one) matched, the send failed, the seat is in a
+        status that does not end by itself (error, unknown), or a closed seat did not come back. The ids stay
         unfired and the next run retries. Silence here means nothing happened, so every outcome is
         written to state/last.run and never swallowed.
 
@@ -177,6 +178,15 @@ def status_of(seat):
     return re.sub(r"[^A-Za-z0-9._-]", "?", status)[:40]
 
 
+# A hold is clean (exit 0) only for a status that ends by itself. `error`, an unknown or a missing
+# status can stay forever, and a pass that never announces anything must not look green.
+TRANSIENT = ("running", "initializing")
+
+
+def held_code(seat):
+    return 0 if status_of(seat) in TRANSIENT else 1
+
+
 def held_detail(seat):
     status = status_of(seat)
     return "held: seat working" if status == "running" else f"held: seat status={status}"
@@ -258,8 +268,9 @@ def main():
     before = status_of(seat)
     if not sendable(seat):
         write_fired(still)
-        record(0, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
-        return 0
+        code = held_code(seat)
+        record(code, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
+        return code
 
     outcome, seat, done = deliver(message(todo))
     if outcome == "failed":
@@ -270,8 +281,9 @@ def main():
     before = status_of(seat)
     if outcome == "held":  # the seat started a turn between the two reads
         write_fired(still)
-        record(0, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
-        return 0
+        code = held_code(seat)
+        record(code, held_detail(seat), len(ids), 0, [], seat["id"], before, before)
+        return code
     if done.returncode != 0:
         write_fired(still)  # the exit code is the whole record: stderr could carry anything
         record(1, f"send failed rc={done.returncode}", len(ids), 0, [], seat["id"], before, before)

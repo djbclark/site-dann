@@ -106,7 +106,7 @@ is `nixos/dann/dann-wake.py` (read into `/etc/dann-wake/dann-wake.py` with `buil
 | --- | --- |
 | Units | `dann-wake.service` (oneshot) + `dann-wake.timer` (user units, `*:2/5` so it is offset from `eve-wake`'s `*:0/5`, ±45 s, `Persistent`) |
 | Runs as | `dann`, via the user manager (same `linger` as the other timers) |
-| State | `~/.local/state/dann-wake/{fired,last.run}`; `last.run` adds `seat=` and `seat_status_before=` |
+| State | `~/.local/state/dann-wake/{fired,last.run}`; `last.run` adds `seat=`, `seat_status_before=` and `seat_status_after=` |
 | Secrets | none — the `paseo` CLI as `dann` talks to the local daemon |
 
 **What it does:** `git fetch` + `git ls-tree --name-only origin/main agents/comm/mailboxes/dann/new/`; for
@@ -120,8 +120,10 @@ and not to answer a consent question meant for djbclark.
 | Situation | Exit | `last.run` status | Ids fired? |
 | --- | --- | --- | --- |
 | nothing new | 0 | `nothing new` | — |
-| seat `idle` or `closed` | 0 | `woken=N failed=0` | yes |
-| seat `running` | 0 | `held: seat working` | no — retried next pass |
+| seat `idle`, or `closed` and alive (`initializing`/`running`/`idle`) within 30 s after the send | 0 | `woken=N failed=0` | yes |
+| seat `closed` before the send and not alive after it (still `closed`, `error`, unreadable) | 1 | `not woken: seat status closed before, X after the send` | no |
+| seat `running` or `initializing` (transient) | 0 | `held: seat working` / `held: seat status=initializing` | no — retried next pass |
+| seat `error`, unknown or missing status | 1 | `held: seat status=X` | no — a hold that never ends must go red |
 | no labelled seat / more than one | 1 | `no seat` / `ambiguous seat (N)` | no |
 | `paseo ls` or `paseo send` fails | 1 | `paseo ls failed rc=N` / `send failed rc=N` (exit code only) | no |
 | fetch fails | 1 | `fetch failed rc=N: <first 200 chars of stderr>` | no |

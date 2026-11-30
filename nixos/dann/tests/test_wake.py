@@ -386,10 +386,11 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(len(self.sends()), 1)
         self.assertEqual(self.fired(), {"m1"})
 
-    def assert_held(self, status, expected_detail, seat_status_before):
+    def assert_held(self, status, expected_detail, seat_status_before, code=0):
         self.set_ls([self.agent(SEAT1, status)])
         self.push_mail("m1")
-        self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.wake(), code)
+        self.assertEqual(self.last()["exit"], str(code))
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.fired(), set())
         last = self.last()
@@ -401,27 +402,27 @@ class DannWakeScenarios(Scratch):
         self.assert_held("initializing", "held: seat status=initializing", "initializing")
 
     def test_error_seat_is_held(self):
-        self.assert_held("error", "held: seat status=error", "error")
+        self.assert_held("error", "held: seat status=error", "error", code=1)
 
     def test_unknown_status_string_is_held(self):
-        self.assert_held("frobnicating", "held: seat status=frobnicating", "frobnicating")
+        self.assert_held("frobnicating", "held: seat status=frobnicating", "frobnicating", code=1)
 
     def test_odd_status_is_made_log_safe_and_held(self):
-        self.assert_held("a b\nexit=0", "held: seat status=a?b?exit?0", "a?b?exit?0")
+        self.assert_held("a b\nexit=0", "held: seat status=a?b?exit?0", "a?b?exit?0", code=1)
 
     def test_missing_status_is_held(self):
         agent = self.agent(SEAT1, "idle")
         del agent["status"]
         self.set_ls([agent])
         self.push_mail("m1")
-        self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.wake(), 1)
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.last()["status"], "held: seat status=missing")
 
     def test_null_status_is_held(self):
         self.set_ls([self.agent(SEAT1, None)])
         self.push_mail("m1")
-        self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.wake(), 1)
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.last()["seat_status_before"], "missing")
 
@@ -742,6 +743,24 @@ class LastRunHygiene(Scratch):
                 self.assertEqual(mod.scrub("see http://a:b@h/p?q=1 now"), "see <url> now")
                 self.assertEqual(mod.scrub("u:p@h"), "<redacted>@h")
                 self.assertEqual(mod.scrub("git@github.com:o/r.git"), "git@github.com:o/r.git")
+
+    def keeper_line(self, state_dir):
+        """last.run as the keeper's remote grep hands it over: timestamp|exit|status lines, joined by spaces."""
+        with open(os.path.join(state_dir, "last.run")) as fh:
+            return " ".join(l.strip() for l in fh if l.split("=")[0] in ("timestamp", "exit", "status"))
+
+    def test_a_transient_hold_reads_clean_to_the_keeper_but_a_stuck_one_does_not(self):
+        keeper = load(KEEPER, "keeper_marker_read_hold")
+        for status, clean in (("running", True), ("initializing", True), ("error", False), ("weird", False)):
+            with self.subTest(status=status):
+                os.makedirs(self.state, exist_ok=True)
+                shutil.rmtree(self.state)
+                self.set_ls([self.agent(SEAT1, status)])
+                self.push_mail("h" + status)
+                self.wake()
+                line = self.keeper_line(self.state)
+                self.assertIn("held:", line)
+                self.assertEqual(keeper.exit_clean(line), clean, line)
 
     def test_keeper_accepts_exactly_one_exit_zero_token(self):
         keeper = load(KEEPER, "keeper_marker_read")
