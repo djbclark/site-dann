@@ -31,8 +31,10 @@ DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/corresponde
 SEAT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec (240 s) covers the worst case
 # After a send to a `closed` seat, how long to wait for it to leave `closed` before calling the wake
-# "not woken" (a few seconds; the poll is 1 s).
-POST_WAIT_S = float(os.environ.get("DANN_WAKE_POST_WAIT_S", "5"))
+# "not woken" (the poll is 1 s). Measured 2026-11-30: a closed host seat left `closed` (closed -> running)
+# within a 5 s poll, but the margin is cheap and a too-short wait means a false "not woken" and a second
+# paid turn on the next pass. 80 + 3x15 + 30 + 15 = 170 s fits the unit's 240 s (a test asserts it).
+POST_WAIT_S = float(os.environ.get("DANN_WAKE_POST_WAIT_S", "30"))
 
 
 def git(*args):

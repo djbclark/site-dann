@@ -787,6 +787,15 @@ class EveWakeFired(unittest.TestCase):
         self.assertEqual(self.fired(), {"m1", "m3"})
 
 
+class PostWaitDefault(unittest.TestCase):
+    def test_default_post_send_wait_is_thirty_seconds_and_fits_the_unit_timeout(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DANN_WAKE_POST_WAIT_S", None)
+            mod = load(DANN_WAKE, "dann_wake_default_wait")
+        self.assertEqual(mod.POST_WAIT_S, 30.0)
+        self.assertLess(mod.FETCH_BUDGET_S + 3 * mod.CLI_TIMEOUT_S + mod.POST_WAIT_S + mod.CLI_TIMEOUT_S, 240)
+
+
 class UnitFiles(unittest.TestCase):
     def test_both_services_only_run_as_dann(self):
         for name in ("dann-wake.nix", "eve-wake.nix"):
