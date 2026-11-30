@@ -29,6 +29,8 @@ PASEO = os.environ.get("DANN_WAKE_PASEO", "paseo")
 LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
 DRAFTS = os.environ.get("DANN_WAKE_DRAFTS", "/home/dann/.local/state/correspondence-drafts/")
+ID_RE = re.compile(r"[A-Za-z0-9._-]+")  # peer_mail's alphabet; fullmatch only
+SKIPPED = 0  # `.md` names in new/ that are not announceable ids, set per pass and shown in last.run
 SEAT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CLI_TIMEOUT_S = 15  # one `paseo ls` or `paseo send`; the unit's TimeoutStartSec (240 s) covers the worst case
 # After a send to a `closed` seat, how long to wait for it to leave `closed` before calling the wake
@@ -225,7 +227,8 @@ def read_fired():
     if not os.path.exists(FIRED):
         return set()
     with open(FIRED, encoding="utf-8", errors="replace") as fh:
-        return {line.strip() for line in fh if line.strip()}
+        # exact lines (newline only): stripping would make an id with edge whitespace never match again
+        return {line.rstrip("\n") for line in fh if line.rstrip("\n")}
 
 
 def write_fired(keep):
@@ -242,13 +245,14 @@ def main():
         record(1, f"fetch failed rc={fetch.returncode}: {scrub(fetch.stderr)}", 0, 0, [])
         return 1
 
-    # `-z`: without it git quotes a non-ASCII or control-character name and the mail was skipped
-    # unannounced. A name with a control character (a newline would split the `fired` file) is still
-    # skipped; the rest are announced, with the id reduced to a safe form in the prompt.
+    # `-z`: git does not quote a name, so every `.md` name arrives exactly as stored. Only ids in
+    # peer_mail's alphabet are announced; any other `.md` name (whitespace, non-ASCII, control
+    # characters) is counted as skipped and shown in last.run, never dropped silently.
+    global SKIPPED
     listing = git("ls-tree", "-z", "--name-only", f"origin/main:{BOX}/")
-    names = [n for n in listing.stdout.split("\0")
-             if n.endswith(".md") and not any(ord(c) < 32 or ord(c) == 127 for c in n)]
-    ids = [n[:-3] for n in names]
+    names = [n for n in listing.stdout.split("\0") if n.endswith(".md")]
+    ids = [n[:-3] for n in names if ID_RE.fullmatch(n[:-3])]
+    SKIPPED = len(names) - len(ids)
     # Once the seat's mail is claimed it leaves new/ and this set shrinks, so `fired` is rewritten
     # from the ids still present on every pass and cannot grow without bound.
     todo = [i for i in ids if i not in fired]
@@ -322,11 +326,13 @@ def record(code, detail, present, woken, ids, seat="none", seat_status_before="-
     # One line per field: a newline in `detail` (git's multi-line stderr) would otherwise add lines the
     # keeper's grep could take for `exit=`, `timestamp=` or `status=`.
     detail = " ".join(str(detail).split())
+    if SKIPPED:
+        detail += f" skipped={SKIPPED}"
     with open(LAST, "w", encoding="utf-8") as fh:
         fh.write(f"timestamp={stamp}\nexit={code}\nunclaimed={present}\nwoken={woken}\n"
                  f"ids={','.join(ids) if ids else '-'}\nstatus={detail}\n"
                  f"seat={seat}\nseat_status_before={seat_status_before}\n"
-                 f"seat_status_after={seat_status_after}\n")
+                 f"seat_status_after={seat_status_after}\nskipped={SKIPPED}\n")
 
 
 if __name__ == "__main__":

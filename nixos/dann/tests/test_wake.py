@@ -249,7 +249,7 @@ class Scratch(unittest.TestCase):
         if not os.path.exists(p):
             return set()
         with open(p) as fh:
-            return set(fh.read().split())
+            return set(fh.read().splitlines())  # not split(): it would hide edge whitespace in an id
 
 
 class DannWakeScenarios(Scratch):
@@ -281,19 +281,44 @@ class DannWakeScenarios(Scratch):
         self.assertEqual(len(self.sends()), 1)
         self.assertEqual(self.last()["status"], "nothing new")
 
-    def test_non_ascii_mail_name_is_announced_once_and_a_control_character_name_is_skipped(self):
-        self.push_mail("caf\u00e9", "bad\nname", "m1")
+    def test_only_safe_ids_are_announced_and_the_rest_are_counted_as_skipped(self):
+        self.push_mail("caf\u00e9", "bad\nname", "trail ", " lead", "m1")
         self.assertEqual(self.wake(), 0)
         sends = self.sends()
         self.assertEqual(len(sends), 1)
         prompt = sends[0]["prompt"]
-        self.assertIn("2 unclaimed message(s)", prompt)
-        self.assertIn("caf?", prompt)  # the id is reduced to the safe alphabet in the prompt
+        self.assertIn("1 unclaimed message(s)", prompt)
         self.assertIn("m1", prompt)
-        self.assertEqual(self.fired(), {"caf\u00e9", "m1"})
-        self.assertEqual(self.wake(), 0)  # not announced again
+        self.assertEqual(self.fired(), {"m1"})
+        last = self.last()
+        self.assertEqual(last["skipped"], "4")
+        self.assertTrue(last["status"].endswith("skipped=4"), last["status"])
+        self.assertEqual(self.wake(), 0)  # nothing is announced again, and the skip stays visible
         self.assertEqual(len(self.sends()), 1)
-        self.assertEqual(self.last()["status"], "nothing new")
+        self.assertEqual(self.last()["status"], "nothing new skipped=4")
+
+    def test_a_trailing_space_name_is_not_announced_on_every_pass(self):
+        self.push_mail("abc ")
+        for _ in range(3):
+            self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.sends(), [])
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.last()["skipped"], "1")
+
+    def test_fired_lines_are_read_back_exactly(self):
+        mod = load(DANN_WAKE, "dann_wake_fired_exact")
+        mod.STATE = self.state
+        mod.FIRED = os.path.join(self.state, "fired")
+        os.makedirs(self.state, exist_ok=True)
+        with open(mod.FIRED, "w") as fh:
+            fh.write("abc \n lead\nplain\n\n")
+        self.assertEqual(mod.read_fired(), {"abc ", " lead", "plain"})
+
+    def test_skipped_is_zero_in_a_clean_pass(self):
+        self.push_mail("m1")
+        self.assertEqual(self.wake(), 0)
+        self.assertEqual(self.last()["skipped"], "0")
+        self.assertNotIn("skipped=", self.last()["status"])
 
     def test_closed_seat_that_comes_back_is_woken_and_both_statuses_are_recorded(self):
         self.env["DANN_WAKE_POST_WAIT_S"] = "3"
@@ -687,7 +712,7 @@ class FetchHelper(unittest.TestCase):
 
 KEEPER = os.path.join(DANN, "keeper-marker-read.py")
 LAST_KEYS = {"timestamp", "exit", "unclaimed", "woken", "ids", "status", "seat", "seat_status_before",
-             "seat_status_after"}
+             "seat_status_after", "skipped"}
 
 
 class LastRunHygiene(Scratch):
@@ -808,7 +833,7 @@ class EveWakeFired(unittest.TestCase):
 
     def fired(self):
         with open(self.fired_path) as fh:
-            return set(fh.read().split())
+            return set(fh.read().splitlines())
 
     def test_a_pass_killed_between_two_posts_keeps_the_first_id_fired(self):
         with mock.patch.object(self.mod, "read_secret", return_value="x"), \
