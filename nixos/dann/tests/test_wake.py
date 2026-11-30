@@ -737,6 +737,55 @@ class LastRunHygiene(Scratch):
         self.assertFalse(keeper.exit_clean(forged))
 
 
+class EveWakeFired(unittest.TestCase):
+    """eve-wake writes `fired` after each successful POST, so a killed pass does not re-ring."""
+
+    def setUp(self):
+        self.scratch = Scratch("setUp")
+        self.scratch.setUp()
+        self.addCleanup(self.scratch.doCleanups)
+        s = self.scratch
+        keys = ("PATH", "REAL_GIT", "FAKE_GIT_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+                "EVE_WAKE_REPO", "EVE_WAKE_STATE")
+        patcher = mock.patch.dict(os.environ, {k: s.env[k] for k in keys})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.mod = load(EVE_WAKE, "eve_wake_fired")
+        self.mod.FETCH_LOCK = s.lock
+        self.fired_path = os.path.join(s.env["EVE_WAKE_STATE"], "fired")
+        box = self.mod.BOX
+        os.makedirs(os.path.join(s.pusher, box))
+        for i in ("m1", "m2", "m3"):
+            with open(os.path.join(s.pusher, box, f"{i}.md"), "w") as fh:
+                fh.write(f"from: eve\nsubject: hello {i}\n\nbody\n")
+        s.commit_push("eve mail", add=[box])
+
+    def fired(self):
+        with open(self.fired_path) as fh:
+            return set(fh.read().split())
+
+    def test_a_pass_killed_between_two_posts_keeps_the_first_id_fired(self):
+        with mock.patch.object(self.mod, "read_secret", return_value="x"), \
+                mock.patch.object(self.mod, "post",
+                                  side_effect=[(True, "HTTP 200"), SystemExit("killed by the timeout")]):
+            with self.assertRaises(SystemExit):
+                self.mod.main()
+        self.assertEqual(self.fired(), {"m1"})
+        # the next pass rings only what was not rung
+        with mock.patch.object(self.mod, "read_secret", return_value="x"), \
+                mock.patch.object(self.mod, "post", return_value=(True, "HTTP 200")) as post:
+            self.assertEqual(self.mod.main(), 0)
+        self.assertEqual([c.args[2]["id"] for c in post.call_args_list], ["m2", "m3"])
+        self.assertEqual(self.fired(), {"m1", "m2", "m3"})
+
+    def test_a_failed_post_stays_unfired_and_earlier_ones_are_kept(self):
+        with mock.patch.object(self.mod, "read_secret", return_value="x"), \
+                mock.patch.object(self.mod, "post", side_effect=[(True, "HTTP 200"), (False, "HTTP 500"),
+                                                                 (True, "HTTP 200")]):
+            self.assertEqual(self.mod.main(), 1)
+        self.assertEqual(self.fired(), {"m1", "m3"})
+
+
 class UnitFiles(unittest.TestCase):
     def test_both_services_only_run_as_dann(self):
         for name in ("dann-wake.nix", "eve-wake.nix"):

@@ -123,6 +123,11 @@ def subject_of(name):
     return sender, subject
 
 
+def write_fired(keep):
+    with open(FIRED, "w") as fh:
+        fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+
+
 def main():
     os.makedirs(STATE, exist_ok=True)
     fired = set()
@@ -155,12 +160,13 @@ def main():
                                      "text": f"new mail in eve/new: {subject}"[:200]})
         if ok:
             woken.append(mid)
+            # Written after each POST, not once at the end: a pass the unit's timeout kills between
+            # two POSTs must not ring the ones already rung again on the next pass.
+            write_fired([i for i in ids if i in fired or i in woken])
         else:
             failed.append(f"{mid}:{detail}")
 
-    keep = [i for i in ids if i in fired or i in woken]
-    with open(FIRED, "w") as fh:
-        fh.write("\n".join(sorted(keep)) + ("\n" if keep else ""))
+    write_fired([i for i in ids if i in fired or i in woken])
     code = 0 if not failed else 1
     record(code, f"woken={len(woken)} failed={len(failed)}" + (f" [{'; '.join(failed)}]" if failed else ""),
            len(ids), len(woken), woken)
