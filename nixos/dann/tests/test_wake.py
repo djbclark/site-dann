@@ -450,7 +450,9 @@ class FetchHelper(unittest.TestCase):
         self.scratch.set_git_mode("lockref:1")
         seen = []
 
-        def probe(_secs):
+        def probe(secs):
+            if secs < 1:  # the 0.2 s lock-wait poll, not a backoff sleep between attempts
+                return
             with open(self.scratch.lock, "a") as other:
                 try:
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
