@@ -205,4 +205,14 @@ in
       # and idles, and work arrives through the CLI. Left at defaults deliberately.
     };
   };
+
+  # A planned stop (systemctl stop/restart, reboot) must not read as a crash. The gateway treats a
+  # SIGTERM with no planned-stop marker as an external kill and exits 1 (gateway/run.py
+  # `_start_gateway_make_shutdown_signal_handler`), so every stop logged status=1/FAILURE. Upstream's
+  # own `hermes gateway install` unit marks it with this same ExecStop (hermes_cli/gateway.py
+  # `generate_systemd_unit`) but the NixOS module omits it. ExecStop runs only for a stop systemd
+  # orders, never when the process dies on its own, so a real crash or an external kill still fails.
+  # `-` ignores a failure of the helper itself, as upstream does; it always exits 0 anyway.
+  systemd.services.hermes-agent.serviceConfig.ExecStop =
+    "-${config.services.hermes-agent.package.hermesVenv}/bin/python3 -m gateway.systemd_stop_mark";
 }
