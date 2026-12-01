@@ -450,7 +450,7 @@ def main() -> int:
             # expiration is the only evidence of it the API offers.
             check(
                 days_left is not None and -35 < days_left <= 40,
-                "OVH: expiry sits on a ~1 month renewal cycle (so it renewed, not lapsed)",
+                "OVH: expiry within the renewal grace window (-35..40 days; does NOT prove a renewal posted)",
                 f"expiration={exp} days_left={days_left}",
             )
         else:
