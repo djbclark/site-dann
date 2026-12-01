@@ -77,6 +77,8 @@ let
     "OPENCODE_GO_API_KEY_TECHNOEUPHORA"
     "CLINE_API_KEY"
     "CLINE_PASS_KEY_2_TE"
+    "OPENCODE_GO_API_KEY_DCLARKUS"
+    "CLINE_API_KEY_DCLARKUS"
   ];
 in
 {
@@ -141,6 +143,14 @@ in
           provider = "cline-technoeuphora";
           model = "cline2-pass/deepseek-v4-flash";
         }
+        {
+          provider = "opencode-go-dclarkus";
+          model = "deepseek-v4.1-flash";
+        }
+        {
+          provider = "cline-dclarkus";
+          model = "cline2-pass/deepseek-v4-flash";
+        }
       ];
 
       providers = {
@@ -185,6 +195,27 @@ in
           name = "Cline (technoeuphora)";
           api = "https://api.cline.bot/api/v1";
           key_env = "CLINE_PASS_KEY_2_TE";
+          transport = "chat_completions";
+          default_model = "cline2-pass/deepseek-v4-flash";
+          discover_models = false;
+          models = clineModels;
+        };
+
+        # ── Pool 5: opencode-go, dclark.us account (added 2026-12-01, djbclark) ─────────
+        opencode-go-dclarkus = {
+          name = "OpenCode Go (dclarkus)";
+          base_url = "https://opencode.ai/zen/go/v1";
+          key_env = "OPENCODE_GO_API_KEY_DCLARKUS";
+          default_model = "deepseek-v4.1-flash";
+          discover_models = false;
+          models = goRoutineModels;
+        };
+
+        # ── Pool 6: clinepass, dclark.us account (added 2026-12-01, djbclark) ───────────
+        cline-dclarkus = {
+          name = "Cline (dclarkus)";
+          api = "https://api.cline.bot/api/v1";
+          key_env = "CLINE_API_KEY_DCLARKUS";
           transport = "chat_completions";
           default_model = "cline2-pass/deepseek-v4-flash";
           discover_models = false;

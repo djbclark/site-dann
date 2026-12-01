@@ -58,7 +58,7 @@ checks=0
 # `sops_report`'s list, and bump this number by one. The arithmetic was 18 in this comment while
 # the number was 20 in the code — a stale comment beside a live number is how the next reader
 # adds the wrong amount; corrected 2026-11-29 when the backup module brought it to 22.
-EXPECTED_BASE_CHECKS=22
+EXPECTED_BASE_CHECKS=28
 
 # Where sops-nix places decrypted secrets. Overridable only so the checks can be exercised against
 # a fixture directory off the host; on the host it is always /run/secrets.
@@ -88,7 +88,9 @@ secret_report() {
     OPENCODE_GO_API_KEY_DJBCLARK \
     OPENCODE_GO_API_KEY_TECHNOEUPHORA \
     CLINE_API_KEY \
-    CLINE_PASS_KEY_2_TE
+    CLINE_PASS_KEY_2_TE \
+    OPENCODE_GO_API_KEY_DCLARKUS \
+    CLINE_API_KEY_DCLARKUS
   do
     want=$(expected_bytes "$name")
     got=""
@@ -177,6 +179,8 @@ sops_report() {
     OPENCODE_GO_API_KEY_TECHNOEUPHORA \
     CLINE_API_KEY \
     CLINE_PASS_KEY_2_TE \
+    OPENCODE_GO_API_KEY_DCLARKUS \
+    CLINE_API_KEY_DCLARKUS \
     GITHUB_TOKEN \
     GMAIL_OAUTH_CLIENT_ID \
     GMAIL_OAUTH_CLIENT_SECRET \
@@ -350,6 +354,8 @@ pool go-djbc          opencode-go-djbc         deepseek-v4.1-flash
 pool go-technoeuphora opencode-go-technoeuphora deepseek-v4.1-flash
 pool cline-djbclark   cline-djbclark           cline2-pass/deepseek-v4-flash
 pool cline-techno     cline-technoeuphora      cline2-pass/deepseek-v4-flash
+pool go-dclarkus      opencode-go-dclarkus     deepseek-v4.1-flash
+pool cline-dclarkus   cline-dclarkus           cline2-pass/deepseek-v4-flash
 pool default-chain    ""                       ""
 
 if [ "$checks" -ne "$expected_checks" ]; then

@@ -11,6 +11,8 @@ a replacement (djbclark, 2026-10-28, on signing off the Mac-removal list as *zer
 | 2 | `opencode-go-technoeuphora`   | `OPENCODE_GO_API_KEY_TECHNOEUPHORA`  | opencode-go, techno-euphora | same policy                              |
 | 3 | `cline-djbclark`              | `CLINE_API_KEY`                      | clinepass, djbclark    | `cline2-pass/*`                               |
 | 4 | `cline-technoeuphora`         | `CLINE_PASS_KEY_2_TE`                | clinepass, techno-euphora | `cline2-pass/*`                            |
+| 5 | `opencode-go-dclarkus`        | `OPENCODE_GO_API_KEY_DCLARKUS`       | opencode-go, dclark.us | same policy                                  |
+| 6 | `cline-dclarkus`              | `CLINE_API_KEY_DCLARKUS`             | clinepass, dclark.us   | `cline2-pass/*`                               |
 
 The `bedrock` pool (`AWS_BEARER_TOKEN_BEDROCK`) was dropped 2026-11-01 on djbclark's instruction: its token returned HTTP 403 from Bedrock, and the daily `verify-pools.sh` PASS for it had only been the default fallback chain answering. Its ciphertext stays in `nixos/dann/secrets/pools.yaml` for a future rotation. The Mac's own use of that key (`goose-scout`, `acp-run`) is not changed by this and is djbclark's to manage.
 
