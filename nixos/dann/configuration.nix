@@ -62,9 +62,12 @@
   # conflicts: "The option `fileSystems."/".device' has conflicting definition values".
   # Verified 2026-10-25 — this comment replaces a manual definition that failed evaluation.
   #
-  # The one thing that DOES need declaring is swap: disko creates the partition but does not
-  # add it to `swapDevices`.
-  swapDevices = [ { device = "/dev/disk/by-partlabel/disk-main-swap"; } ];
+  # Swap too: disko's `type = "swap"` content adds the partition to `swapDevices` itself. A second,
+  # manual `swapDevices` entry here (removed 2026-12-01) put the line
+  # `/dev/disk/by-partlabel/disk-main-swap none swap defaults` into /etc/fstab TWICE, and
+  # systemd-fstab-generator then logged "Failed to create unit file" at every activation (the
+  # second .swap unit already existed). Measured on the host before the fix: two identical fstab
+  # lines and one active swap (/dev/sda2, 8G). After it, fstab has one line and swap is unchanged.
 
   # ── Boot: BIOS, not UEFI ──────────────────────────────────────────────────────────────
   # Verified on the box 2026-10-25: /sys/firmware/efi is absent, so the firmware is BIOS even
