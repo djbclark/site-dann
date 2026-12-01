@@ -8,6 +8,13 @@ Exit 1: the fetch failed, no seat (or more than one) matched, the send failed, t
         unfired and the next run retries. Silence here means nothing happened, so every outcome is
         written to state/last.run and never swallowed.
 
+state/last.run is the latest pass only; the next pass overwrites it. state/passes.log keeps every pass as
+one JSON line, append-only (rotated once to passes.log.1 past 20 MB), so the evidence for a wake
+(seat_status_before/after while the seat was working) outlives the next pass, a reboot and a watcher
+that was not running. Read it as JSON, skipping any line a short write left partial
+(`jq -cR 'fromjson? | select(.woken > 0 or .seat != "none")'`), never by grepping
+`key=value`: the `status` text is not trusted.
+
 What it deliberately does NOT do (any of these would be a second claimer and a lost message):
   * it never runs `peer_mail.py drain` and never moves a file out of `dann/new/`;
   * it never registers the role and never writes a heartbeat;
@@ -25,6 +32,10 @@ BOX = os.environ.get("DANN_WAKE_BOX", "agents/comm/mailboxes/dann/new")
 STATE = os.environ.get("DANN_WAKE_STATE", os.path.expanduser("~/.local/state/dann-wake"))
 FIRED = os.path.join(STATE, "fired")
 LAST = os.path.join(STATE, "last.run")
+PASSES = os.path.join(STATE, "passes.log")  # append-only JSON lines, one per pass; see append_pass()
+# Past this size the log is renamed to passes.log.1 (replacing any older .1) before the next append, so it
+# holds at most about 2x this. At about 180 B a pass and 288 passes a day, 20 MB is about a year.
+PASSES_MAX_BYTES = int(os.environ.get("DANN_WAKE_PASSES_MAX_BYTES", str(20 * 1024 * 1024)))
 PASEO = os.environ.get("DANN_WAKE_PASEO", "paseo")
 LABEL_KEY = os.environ.get("DANN_WAKE_LABEL_KEY", "ade.role")
 LABEL_VALUE = os.environ.get("DANN_WAKE_LABEL_VALUE", "host-correspondent")
@@ -336,6 +347,33 @@ def status_after_send(seat_id, wait):
         time.sleep(min(1.0, remaining))
 
 
+def append_pass(entry):
+    """Append one JSON line to PASSES; return None, or a short reason it failed.
+
+    JSON, not key=value: `status` carries scrubbed git stderr, which could contain `exit=0` or
+    `seat_status_before=running`, and a grep of a key=value log would count those forged tokens.
+    `ensure_ascii` also escapes terminal control sequences. One write() of one line to an O_APPEND fd,
+    so a concurrent or killed pass cannot interleave with or rewrite an earlier line. A short write
+    (a nearly full disk) counts as a failure. O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO
+    from hanging the pass.
+    """
+    data = (json.dumps(entry, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+    try:
+        try:
+            if os.stat(PASSES).st_size > PASSES_MAX_BYTES:
+                os.replace(PASSES, PASSES + ".1")
+        except FileNotFoundError:
+            pass
+        fd = os.open(PASSES, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+        try:
+            n = os.write(fd, data)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        return type(e).__name__
+    return None if n == len(data) else f"short-write-{n}-of-{len(data)}"
+
+
 def record(code, detail, present, woken, ids, seat="none", seat_status_before="-", seat_status_after="-"):
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     # One line per field: a newline in `detail` (git's multi-line stderr) would otherwise add lines the
@@ -343,6 +381,14 @@ def record(code, detail, present, woken, ids, seat="none", seat_status_before="-
     detail = " ".join(str(detail).split())
     if SKIPPED:
         detail += f" skipped={SKIPPED}"
+    # The pass log first, so a failure writing last.run cannot lose the durable line. A failed append is
+    # shown in last.run, never raised: the wake already happened, and failing the unit would hide that.
+    problem = append_pass({"timestamp": stamp, "exit": code, "seat": seat,
+                           "seat_status_before": seat_status_before, "seat_status_after": seat_status_after,
+                           "unclaimed": present, "woken": woken, "ids": list(ids), "skipped": SKIPPED,
+                           "status": detail})
+    if problem:
+        detail += f" passes.log-append-failed={problem}"
     with open(LAST, "w", encoding="utf-8") as fh:
         fh.write(f"timestamp={stamp}\nexit={code}\nunclaimed={present}\nwoken={woken}\n"
                  f"ids={','.join(ids) if ids else '-'}\nstatus={detail}\n"
