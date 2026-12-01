@@ -48,7 +48,7 @@ timer was created** — this folds into the read the keeper already performs.
 | 16 | The firewall is active and allows ssh with a default-refuse rule | `iptables -S` (`nixos-fw`) |
 | 17 | OVH: VPS `running`, unlocked, 6 vCore / 12 GB / 100 GB | `GET /vps/<service>` |
 | 18 | OVH: `automatedBackup` `enabled`, `rotation: 1`, daily 05:07 | `GET /vps/<service>/automatedBackup` |
-| 19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not expired | `GET /vps/<service>/serviceInfos` |
+| 19 | OVH: service `status: ok`, `renew.automatic`, not `deleteAtExpiration`, not lapsed (a past date while `ok` + auto-renew is a pending renewal, not a warning: djbclark 2026-12-01) | `GET /vps/<service>/serviceInfos` |
 | 20 | OVH: expiry sits on a ~1 month cycle, i.e. it *renewed* rather than lapsed | derived from `expiration` |
 | 21 | **Off-host copy: `continuity` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/continuity.{last,exit}` |
 | 22 | **Off-host copy: `vault` last success under 26 h old and its last exit 0** | `/var/lib/dann-backup/vault.{last,exit}` |

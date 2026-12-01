@@ -434,10 +434,17 @@ def main() -> int:
                 "OVH: service ok, auto-renews, not scheduled for deletion",
                 f"status={svc_info.get('status')} expiration={exp} ({days_left} d) automatic={renew.get('automatic')}",
             )
+            # djbclark, 2026-12-01: "If ovh does get auto renewed we do not need to warn about it in the
+            # future unless it actually goes down." On the expiry day OVH keeps the old date for hours
+            # while the automatic renewal posts (seen 12:11Z and 14:08Z that day, days_left=-1,
+            # status ok). So a past date is NOT a warning while the service is still `ok` and set to
+            # auto-renew. It fails only when the service has really lapsed (status not ok), and the
+            # VPS-running check above catches the box itself going down.
+            renewing = svc_info.get("status") == "ok" and renew.get("automatic") is True
             check(
-                days_left is None or days_left >= 0,
-                "OVH: not expired",
-                f"expiration={exp} days_left={days_left}",
+                days_left is None or days_left >= 0 or renewing,
+                "OVH: not lapsed (past date + status ok + auto-renew = renewal pending)",
+                f"expiration={exp} days_left={days_left} status={svc_info.get('status')}",
             )
             # The renewal *working* is the assertion that matters; a pushed-out
             # expiration is the only evidence of it the API offers.
