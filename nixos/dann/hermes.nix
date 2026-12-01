@@ -28,8 +28,9 @@
 #      (hermes_cli/models.py:2527, agent/opencode_affinity.py).
 #   3. The unlabelled `OPENCODE_GO_API_KEY` in the Mac vault is deliberately NOT here: the lead
 #      retired it (it duplicates one of the two labelled accounts) — dann-fa83e3d72734 §2.
-#   4. clinepass model ids are `cline2-pass/*`: the `cline-pass/*` namespace 404s on this relay
-#      (probed 2026-10-27 from the Mac with both keys).
+#   4. clinepass model ids are `cline2-pass/*` for pools 3-4: the `cline-pass/*` namespace 404'd on
+#      this relay when probed 2026-10-27 from the Mac. By 2026-12-01 `cline-pass/*` answered 200 for
+#      every key, and pool 6 (dclark.us) is pass-entitled ONLY there: see `clinePassModels`.
 { config, lib, ... }:
 
 let
@@ -65,6 +66,27 @@ let
     "cline2-pass/minimax-m3"
     "cline2-pass/qwen3.7-max"
     "cline2-pass/qwen3.7-plus"
+  ];
+
+  # The dclark.us account (pool 6, 2026-12-01) is NOT entitled to `cline2-pass/*`: from the host that
+  # namespace answered HTTP 402 insufficient_credits (it bills Cline Credits) while `cline-pass/*` answered
+  # 200. The two older accounts still answer 200 on `cline2-pass/*`, so only pool 6 uses this list.
+  # Ids from djbclark-ade pi-extensions/clinepass/models.json (text/tool models).
+  clinePassModels = [
+    "cline-pass/deepseek-v4.1-flash"
+    "cline-pass/deepseek-v4.1-flash-1017"
+    "cline-pass/deepseek-v4-pro"
+    "cline-pass/kimi-k3.1-pro"
+    "cline-pass/kimi-k3"
+    "cline-pass/glm-5.3"
+    "cline-pass/glm-5.3-flash"
+    "cline-pass/mimo-v2.6-pro"
+    "cline-pass/mimo-v2.6-flash"
+    "cline-pass/minimax-m3.1-flash"
+    "cline-pass/minimax-m3"
+    "cline-pass/qwen3.8-max"
+    "cline-pass/qwen3.7-max"
+    "cline-pass/qwen3.7-plus"
   ];
 
   # One sops secret per credential, named after the environment variable it carries: the sops key
@@ -149,7 +171,7 @@ in
         }
         {
           provider = "cline-dclarkus";
-          model = "cline2-pass/deepseek-v4-flash";
+          model = "cline-pass/deepseek-v4.1-flash";
         }
       ];
 
@@ -217,9 +239,9 @@ in
           api = "https://api.cline.bot/api/v1";
           key_env = "CLINE_API_KEY_DCLARKUS";
           transport = "chat_completions";
-          default_model = "cline2-pass/deepseek-v4-flash";
+          default_model = "cline-pass/deepseek-v4.1-flash";
           discover_models = false;
-          models = clineModels;
+          models = clinePassModels;
         };
 
         # A fifth pool, AWS Bedrock (the built-in `bedrock` provider, `us.meta.llama4-scout-17b-

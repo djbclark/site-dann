@@ -355,7 +355,7 @@ pool go-technoeuphora opencode-go-technoeuphora deepseek-v4.1-flash
 pool cline-djbclark   cline-djbclark           cline2-pass/deepseek-v4-flash
 pool cline-techno     cline-technoeuphora      cline2-pass/deepseek-v4-flash
 pool go-dclarkus      opencode-go-dclarkus     deepseek-v4.1-flash
-pool cline-dclarkus   cline-dclarkus           cline2-pass/deepseek-v4-flash
+pool cline-dclarkus   cline-dclarkus           cline-pass/deepseek-v4.1-flash
 pool default-chain    ""                       ""
 
 if [ "$checks" -ne "$expected_checks" ]; then

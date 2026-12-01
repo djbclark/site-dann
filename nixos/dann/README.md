@@ -30,7 +30,7 @@ mapping is `OPENCODE_GO_API_KEY_DCLARKUS` → `opencode-go-dclarkus` and `CLINE_
 | `cline-djbclark`             | clinepass, djbclark's   | `cline2-pass/deepseek-v4-flash`                    |
 | `cline-technoeuphora`        | clinepass, techno-euphora's | `cline2-pass/deepseek-v4-flash`                |
 | `opencode-go-dclarkus`       | opencode-go, dclark.us  | `deepseek-v4.1-flash`                              |
-| `cline-dclarkus`             | clinepass, dclark.us    | `cline2-pass/deepseek-v4-flash`                    |
+| `cline-dclarkus`             | clinepass, dclark.us    | `cline-pass/deepseek-v4.1-flash` (not entitled to `cline2-pass/*`) |
 
 The `bedrock` pool (AWS Bedrock, `us.meta.llama4-scout-17b-instruct-v1:0`) was dropped 2026-11-01
 on djbclark's instruction: its token returned HTTP 403, and its daily PASS had only been the
