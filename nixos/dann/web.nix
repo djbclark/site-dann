@@ -74,7 +74,13 @@ in
     wantedBy = [ "multi-user.target" ];
     wants = [ "dann-web.service" ];
     after = [ "tailscaled.service" "dann-web.service" ];
+    # BindsTo stops this unit when tailscaled stops; PartOf ALSO restarts it when tailscaled restarts, which
+    # is the case that actually happens (a tailscale upgrade, a daemon restart). Without PartOf the serve
+    # mapping is simply gone until something re-runs this unit — a silent outage with a healthy-looking
+    # static server behind it. Measured reasoning, 2026-12-01: `tailscale serve` state lives in the daemon,
+    # so it does not survive that daemon restarting.
     bindsTo = [ "tailscaled.service" ];
+    partOf = [ "tailscaled.service" ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
