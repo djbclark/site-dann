@@ -47,6 +47,10 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network.target" ];
     serviceConfig = {
+      # `--charset` is NOT a darkhttpd runtime flag (it is a compile-time option): passing it makes the
+      # binary print "unknown argument `--charset'" and exit 1 at startup. That builds cleanly and only
+      # shows up on the host as a restart loop — measured 2026-12-02 on darkhttpd 1.17, after the first
+      # switch. Keep this list to flags the shipped binary accepts.
       ExecStart = lib.concatStringsSep " " [
         "${pkgs.darkhttpd}/bin/darkhttpd"
         siteRoot
@@ -54,7 +58,6 @@ in
         "--addr 127.0.0.1"
         "--index index.html"
         "--no-listing"
-        "--charset utf-8"
       ];
       DynamicUser = true;
       Restart = "always";
