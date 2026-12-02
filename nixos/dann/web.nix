@@ -1,0 +1,88 @@
+# web — Dann's own site, served from this host.
+#
+# Why it is here: the site's source is a private repository (frdminc/techno-euphora, `projects/dann-web`),
+# and a personal site that exists only on the operator's laptop is not published. This module is the
+# *serving* half: a static file server on loopback, published on the tailnet with `tailscale serve` —
+# the same shape `paseo.nix` uses for the daemon, for the same reason (the tailnet is the boundary, so
+# there is no public listener, no certificate to manage and no login form to get wrong).
+#
+# What it deliberately does NOT do:
+#
+#   * **no Funnel.** `tailscale serve`, never `tailscale funnel`. Funnel would put a personal site on the
+#     open internet from a box whose whole security story is "nothing is published"; that is the
+#     operator's decision, not a default a module takes.
+#   * **no build here.** Content arrives as already-built static files from the authoring machine
+#     (`projects/dann-web/bin/publish` → rsync). The source repository is private and this host holds no
+#     credential for it on purpose: a read-only deploy key would be a second thing to rotate for a site
+#     that changes when a person is awake anyway. A host that has never been published to serves an
+#     honest 404 rather than a plausible stale copy.
+#   * **no dynamic anything.** darkhttpd reads files from disk and returns them; there is no database, no
+#     CGI, no upload path and nothing to exploit beyond a directory listing (off, see below).
+#
+# Publishing, from the authoring machine:
+#
+#     projects/dann-web/bin/publish        # mkdocs build --strict, then rsync into /var/lib/dann-web/site
+#
+# The site is then at https://dann.greyhound-sidemirror.ts.net/ for anything on the tailnet.
+{ config, lib, pkgs, ... }:
+
+let
+  siteRoot = "/var/lib/dann-web/site";
+  port = 8100;
+  # Same tailnet name paseo.nix publishes on; repeated here so a reader does not have to correlate two
+  # files to learn the address this appears at.
+  hostname = "dann.greyhound-sidemirror.ts.net";
+in
+{
+  # The content directory is owned by `dann`, so the publish rsync needs no sudo on the host and no
+  # root-owned files can appear inside it. 0755 because the server runs as a DynamicUser and only needs
+  # to read.
+  systemd.tmpfiles.rules = [
+    "d /var/lib/dann-web 0755 dann users -"
+    "d ${siteRoot} 0755 dann users -"
+  ];
+
+  systemd.services.dann-web = {
+    description = "Dann's site: static file server on loopback";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network.target" ];
+    serviceConfig = {
+      ExecStart = lib.concatStringsSep " " [
+        "${pkgs.darkhttpd}/bin/darkhttpd"
+        siteRoot
+        "--port ${toString port}"
+        "--addr 127.0.0.1"
+        "--index index.html"
+        "--no-listing"
+        "--charset utf-8"
+      ];
+      DynamicUser = true;
+      Restart = "always";
+      RestartSec = 3;
+    };
+  };
+
+  # Tailnet publication. Modelled exactly on the unit the paseo module generates
+  # (`paseo-tailscale-serve-7263.service`, read off the live host 2026-12-01): wait for the daemon to be
+  # up, then `serve --bg`, with a bounded retry because tailscaled is often not ready when a switch
+  # starts. `off` on stop so disabling this module really unpublishes it.
+  systemd.services.dann-web-tailscale-serve-443 = {
+    description = "Serve Dann's site on the tailnet over HTTPS port 443";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "dann-web.service" ];
+    after = [ "tailscaled.service" "dann-web.service" ];
+    bindsTo = [ "tailscaled.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStartPre = "${pkgs.coreutils}/bin/timeout 120 ${pkgs.bash}/bin/sh -c "
+        + "'until ${pkgs.tailscale}/bin/tailscale status >/dev/null 2>&1; do sleep 1; done'";
+      ExecStart = "${pkgs.bash}/bin/sh -c "
+        + "'for i in 1 2 3 4 5 6; do ${pkgs.tailscale}/bin/tailscale serve --bg --https=443 "
+        + "http://127.0.0.1:${toString port} && exit 0; sleep $i; done; exit 1'";
+      ExecStop = "${pkgs.bash}/bin/sh -c "
+        + "'for i in 1 2 3 4 5 6; do ${pkgs.tailscale}/bin/tailscale serve --https=443 off "
+        + "&& exit 0; sleep $i; done; exit 1'";
+    };
+  };
+}

@@ -38,6 +38,10 @@
     # Paseo: the agent daemon, loopback-bound and published on the tailnet only. Phase A of
     # docs/entity-home/GOAL_thought-threads-on-the-host.md — no seat is defined here.
     ./paseo.nix
+    # Dann's own site (frdminc/techno-euphora, projects/dann-web): a static server on loopback and a
+    # tailnet publication on HTTPS 443. Content is rsynced in, never built here — the source repo is
+    # private and this host holds no credential for it. See the header of web.nix.
+    ./web.nix
     # Off-host encrypted copies (phased 3-2-1, Phase A): two restic repositories on this host's disk,
     # one per scope, an independent copy of each pulled to `defeat`, plus the weekly restore drill.
     # **APPEND-ONLY NOT ENFORCED** — `defeat` stores files and nothing there can refuse a rewrite;

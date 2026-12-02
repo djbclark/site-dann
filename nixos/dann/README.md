@@ -162,6 +162,35 @@ bearing, not decoration.
 Editing either file means editing a public web page. Keep them truthful and keep them narrow: one
 account, the operator's own, `gmail.readonly` only.
 
+## Dann's own site (`web.nix`) — added 2026-12-01
+
+The entity's personal site — a front page, a wiki and a dated blog — is authored in
+`frdminc/techno-euphora` under `projects/dann-web` (private) and **served from here** as static files.
+The module is [`web.nix`](web.nix); the reasoning is in its header.
+
+| Item | Value |
+| --- | --- |
+| Address | <https://dann.greyhound-sidemirror.ts.net/> — **tailnet only**, `tailscale serve`, never Funnel |
+| Backend | `darkhttpd` on `127.0.0.1:8100`, directory `/var/lib/dann-web/site`, unit `dann-web.service` |
+| Publication | unit `dann-web-tailscale-serve-443.service` (`serve --bg --https=443`, `off` on stop) |
+| Content | rsynced in from the authoring machine; **nothing is built on this host** |
+| Credential on this host | none — the source repo is private and the host deliberately holds no key for it |
+
+Publishing, from the machine that authors the site:
+
+```bash
+projects/dann-web/bin/publish        # mkdocs build --strict, then rsync --delete into the directory above
+```
+
+Two consequences worth knowing before changing this:
+
+1. **A fresh host serves a 404** until someone publishes. That is deliberate: an empty directory is an
+   honest "never published here", where a checked-in copy would be a plausible stale site.
+2. **Loopback plus the tailnet is the whole security story.** `networking.firewall.allowedTCPPorts` is
+   still just `22`; 8100 is not reachable from the internet, and the 443 that answers is tailscaled's.
+   A Funnel here would publish an unauthenticated personal site from a root-equivalent box — if that is
+   ever wanted, it is the operator's call and it needs its own review, not a flag flipped in a module.
+
 ## The keeper's daily marker read
 
 [`keeper-marker-read.py`](keeper-marker-read.py) is the one command that asserts the host is
