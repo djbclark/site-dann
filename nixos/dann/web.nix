@@ -74,11 +74,15 @@ in
     wantedBy = [ "multi-user.target" ];
     wants = [ "dann-web.service" ];
     after = [ "tailscaled.service" "dann-web.service" ];
-    # BindsTo stops this unit when tailscaled stops; PartOf ALSO restarts it when tailscaled restarts, which
-    # is the case that actually happens (a tailscale upgrade, a daemon restart). Without PartOf the serve
-    # mapping is simply gone until something re-runs this unit — a silent outage with a healthy-looking
-    # static server behind it. Measured reasoning, 2026-12-01: `tailscale serve` state lives in the daemon,
-    # so it does not survive that daemon restarting.
+    # BindsTo stops this unit when tailscaled stops; PartOf ALSO restarts it when tailscaled restarts, so the
+    # `serve` mapping is re-applied after a tailscale upgrade or daemon restart.
+    #
+    # MEASURED 2026-12-01, and it corrects what this comment first claimed: `tailscale serve` configuration
+    # is PERSISTED by tailscaled (in /var/lib/tailscale), so it survives a daemon restart on its own. After
+    # `systemctl restart tailscaled` both this mapping and paseo's (whose unit has BindsTo but no PartOf)
+    # were still served and both units were still active. So PartOf is cheap insurance for the case where
+    # the daemon's state is gone (a rebuild, a reset, a wiped state dir), NOT a fix for an observed outage.
+    # Do not re-derive "the mapping is lost on restart" from the unit file alone — it is not true here.
     bindsTo = [ "tailscaled.service" ];
     partOf = [ "tailscaled.service" ];
     serviceConfig = {
