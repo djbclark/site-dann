@@ -80,6 +80,13 @@ in
   # ProtectSystem=strict, one writable path, loopback-only network, and a memory cap.
   environment.etc."dann-intake/intake.py".source = ./intake.py;
 
+  # The forced command behind the publishing key (see the authorised-keys entry in configuration.nix):
+  # replace the site's files from a tar stream, restart the server, refuse anything that is not a site.
+  environment.etc."dann-web/deploy-site.sh" = {
+    source = ./deploy-site.sh;
+    mode = "0755";
+  };
+
   systemd.services.dann-intake = {
     description = "Dann's site: write-only message intake (loopback)";
     wantedBy = [ "multi-user.target" ];
