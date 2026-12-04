@@ -227,6 +227,17 @@
       # credential is the point — this key buys `defeat` nothing it does not already have, while
       # the reverse would let a root-equivalent VPS account read his entire home over sftp.
       "restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBdb2pAbzcgwKAPwi6pZ+4OluAbhXPN4/4pUEI3XauU7 defeat-pull@defeat.local"
+      # `vps-hub` runs the site's checks (dann-web-checks.timer, 2026-12-03): its liveness and cadence passes
+      # need no access here at all — they only fetch the public URL — but the inbox doorbell has to see whether
+      # a message is waiting, and ssh is the only read path the intake has by design.
+      #
+      # So this key can do exactly one thing: list one directory's names. `command=` fixes the only command
+      # the server will run, so the client's argv is ignored; `restrict` removes pty, forwarding, agent and
+      # sftp, so there is no file transfer and no shell. Message *contents* are never readable through it —
+      # `ls` prints names. The check reads names and nothing else, which is the same promise the check makes
+      # in its own docstring; this line is what makes that promise structural rather than a matter of code
+      # review. Added 2026-12-04 at djbclark's direction (he chose this over a names-only HTTP endpoint).
+      "command=\"ls -1 /var/lib/dann-web/inbox\",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINBbcHYW/+/iL/b9D9PuBUuhH5/GA0LmimB9GZzO6HU0 dann-web-checks@vps-hub"
     ];
   };
   # No local password exists to type, so wheel must not demand one. This is what makes the
