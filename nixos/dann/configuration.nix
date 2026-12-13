@@ -243,6 +243,11 @@
       # pty, forwarding and sftp, and the script refuses a payload with no index.html and touches nothing outside
       # /var/lib/dann-web/site. The alternative was a shell on the box that fronts the tailnet, for convenience.
       "command=\"/etc/dann-web/deploy-site.sh\",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtTD+9kqVW5mD8fLKFyE0gSkI5qQZjJb6NNR6g402FN dann-web-deploy@vps-hub"
+      # The reading key: print ONE message from the inbox, by name, and nothing else. The doorbell key lists
+      # names; this one opens a letter. The script validates the name against the shape the intake writes,
+      # allows only the `read/` prefix, and re-checks after resolution that the target is inside the inbox — so
+      # this key cannot read any other file on the host, follow a planted symlink, or be talked into a path.
+      "command=\"/etc/dann-web/read-inbox.sh\",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINTSMpZvhqRhLzFADrEHUG1OSTU/+I726Q7SPe2qErXA dann-web-read@vps-hub"
     ];
   };
   # No local password exists to type, so wheel must not demand one. This is what makes the

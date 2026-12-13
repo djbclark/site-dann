@@ -87,6 +87,12 @@ in
     mode = "0755";
   };
 
+  # The forced command behind the reading key: print one message, by validated name.
+  environment.etc."dann-web/read-inbox.sh" = {
+    source = ./read-inbox.sh;
+    mode = "0755";
+  };
+
   systemd.services.dann-intake = {
     description = "Dann's site: write-only message intake (loopback)";
     wantedBy = [ "multi-user.target" ];
