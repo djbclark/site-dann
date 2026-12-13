@@ -217,6 +217,13 @@
     openssh.authorizedKeys.keys = [
       # The keeper's key (this instance). Installed on the box 2026-10-25.
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFfX1Tx7KsxguMq3jCKJI/blGze2lHFxWJ5UrTnj7d3d dann-vps@dann.dclark.us"
+      # The keeper's seat lives on vps-hub since the 2026-12 host move, and its duties are HOST READS
+      # (/var/lib/dann-backup/*.verified after the drill, the OVH pushed-out date). The only keys there were the two
+      # web-restricted ones — dann_web_checks has a forced `command` and dann_web_deploy is a tar channel — so nothing on
+      # vps-hub could open a shell here and those reads were unpayable (measured 2026-12-13; see techno-euphora ledger row
+      # KEEPER-DANN-SSH-ROUTE). This key is that route and nothing else: it is `dann`'s normal shell access, no more
+      # privilege than the keeper key above, and it can be removed by deleting this line and redeploying.
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKIbWfFpdwcd/TKs9Ei1I8EJkOD7R3RidM22eqeR0TCI vps-hub@vps-hub (Dann keeper host reads; added 2026-12-13)"
       # The operator's own key, so the box is never enterable ONLY by its builder. A home that
       # only one key can open is a single point of failure, and he paid for it.
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtqrJzIIPFly8MDXpLEZEJ2WArfc5lSiCHxGTJnL8DY djbclark@djbclarks-MacBook-Air.local"
