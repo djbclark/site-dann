@@ -62,10 +62,10 @@
   # own reason for it: Phase A of docs/entity-home/GOAL_thought-threads-on-the-host.md, so the
   # entity's plurality stops depending on the operator's laptop being awake.
   #
-  # Built by Forgejo CI (forgejo.mit.edu/djbclark/paseo-nix), pinned by flake.lock like everything else.
+  # Built by GitHub Actions (github.com/frdminc/paseo-nix), pinned by flake.lock like everything else.
   # NO `inputs.nixpkgs.follows = "nixpkgs"` HERE: the package is the upstream npm release packed into a
   # hash-pinned tarball, and the module is what this host consumes (`nixosModules.default`).
-  inputs.paseo-nix.url = "git+https://forgejo.mit.edu/djbclark/paseo-nix";
+  inputs.paseo-nix.url = "github:frdminc/paseo-nix";
 
   outputs =
     {
