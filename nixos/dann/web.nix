@@ -200,8 +200,13 @@ in
     openFirewall = false;
     virtualHosts.${domain} = {
       listenAddresses = tailnetAddrs;
-      useACMEHost = domain;
+      # NOT `useACMEHost`: that generates `tls …/cert.pem …/key.pem`, and this nixpkgs' ACME module writes
+      # the LEAF ALONE to cert.pem (fullchain.pem carries the intermediate). Serving the leaf gives every
+      # client "unable to get local issuer certificate" — measured 2026-12-20 on the live host: cert.pem
+      # held 1 certificate, fullchain.pem 2, and `curl` failed with ssl_verify=20 while the ts.net name
+      # (whose cert file is a full chain) returned 200. So the chain file is named explicitly here.
       extraConfig = ''
+        tls /var/lib/acme/${domain}/fullchain.pem /var/lib/acme/${domain}/key.pem
         @intake path /reach/intake
         reverse_proxy @intake 127.0.0.1:${toString intakePort}
         reverse_proxy 127.0.0.1:${toString port}
@@ -222,8 +227,8 @@ in
   # rather than giving up at boot. (A unit that fails once and stays down is an outage nobody is paged
   # about: `DANN_WEB_PAGE=seat`.)
   systemd.services.caddy = {
-    after = [ "tailscaled.service" "dann-web-tsnet-cert.service" ];
-    wants = [ "dann-web-tsnet-cert.service" ];
+    after = [ "tailscaled.service" "dann-web-tsnet-cert.service" "acme-${domain}.service" ];
+    wants = [ "dann-web-tsnet-cert.service" "acme-${domain}.service" ];
     # The module already sets `Restart = "always"`; defining it again is a conflicting definition and the
     # build gate refused it (measured 2026-12-20, second attempt). Only the delay is forced, so a bind
     # failure while tailscaled is still connecting backs off instead of spinning.
