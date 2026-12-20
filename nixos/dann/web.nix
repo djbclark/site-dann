@@ -224,6 +224,9 @@ in
   systemd.services.caddy = {
     after = [ "tailscaled.service" "dann-web-tsnet-cert.service" ];
     wants = [ "dann-web-tsnet-cert.service" ];
-    serviceConfig = { Restart = "always"; RestartSec = 5; };
+    # The module already sets `Restart = "always"`; defining it again is a conflicting definition and the
+    # build gate refused it (measured 2026-12-20, second attempt). Only the delay is forced, so a bind
+    # failure while tailscaled is still connecting backs off instead of spinning.
+    serviceConfig.RestartSec = lib.mkForce 5;
   };
 }
