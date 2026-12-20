@@ -151,10 +151,10 @@ in
       email = "technoeuphora@gmail.com";
       dnsProvider = "cloudflare";
       credentialFiles."CF_DNS_API_TOKEN_FILE" = config.sops.secrets.CF_DNS_API_TOKEN.path;
-      # Caddy runs as its own user and must be able to read the key; that is the only reason for the
-      # group, and `allowKeysForGroup` is what makes the key group-readable at all.
+      # Caddy runs as its own user and must read the key. `group` is the whole mechanism in this nixpkgs:
+      # the build gate rejected `allowKeysForGroup` as an option that "no longer has any effect — all certs
+      # are readable by the configured group" (measured 2026-12-20, first deploy attempt).
       group = "caddy";
-      allowKeysForGroup = true;
       reloadServices = [ "caddy.service" ];
     };
   };
