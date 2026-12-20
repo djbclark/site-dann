@@ -2,9 +2,10 @@
 #
 # Why it is here: the site's source is a private repository (frdminc/techno-euphora, `projects/dann-web`),
 # and a personal site that exists only on the operator's laptop is not published. This module is the
-# *serving* half: a static file server on loopback, published on the tailnet with `tailscale serve` —
-# the same shape `paseo.nix` uses for the daemon, for the same reason (the tailnet is the boundary, so
-# there is no public listener, no certificate to manage and no login form to get wrong).
+# *serving* half: a static file server on loopback and an intake, published on the tailnet by Caddy on
+# the tailnet addresses only — `tailscale serve` until 2026-12-20, Caddy since, because a *custom domain*
+# cannot use Tailscale's certificates (measured: `tailscale cert dann.technoeuphora.org` refuses; it
+# issues only for `*.ts.net`). The tailnet is still the boundary: no public listener, no Funnel.
 #
 # What it deliberately does NOT do:
 #
@@ -34,6 +35,13 @@ let
   # Same tailnet name paseo.nix publishes on; repeated here so a reader does not have to correlate two
   # files to learn the address this appears at.
   hostname = "dann.greyhound-sidemirror.ts.net";
+  # Dann's own domain (registered 2026-12-18). DNS is Cloudflare; the A/AAAA records point at these
+  # tailnet addresses, so it is reachable from the tailnet and nowhere else.
+  domain = "dann.technoeuphora.org";
+  # Caddy binds THESE, never 0.0.0.0: the host has a public interface, and the site is tailnet-only.
+  tailnetAddrs = [ "100.98.49.31" "fd7a:115c:a1e0::683a:3120" ];
+  # Where the ts.net certificate is put in a form Caddy can read (Tailscale keeps its copy root-only).
+  tsnetCertDir = "/var/lib/dann-web/tls";
 in
 {
   # The content directory is owned by `dann`, so the publish rsync needs no sudo on the host and no
@@ -45,6 +53,8 @@ in
     # 0750: the intake writes here, a `dann` shell reads it, nobody else can. Not 0755 — these are
     # messages from people, not pages.
     "d ${inbox} 0750 dann users -"
+    # Caddy reads the ts.net certificate pair from here; root:caddy 0640 so only Caddy can.
+    "d ${tsnetCertDir} 0750 root caddy -"
   ];
 
   systemd.services.dann-web = {
@@ -117,46 +127,103 @@ in
     };
   };
 
-  # Tailnet publication. Modelled exactly on the unit the paseo module generates
-  # (`paseo-tailscale-serve-7263.service`, read off the live host 2026-12-01): wait for the daemon to be
-  # up, then `serve --bg`, with a bounded retry because tailscaled is often not ready when a switch
-  # starts. `off` on stop so disabling this module really unpublishes it.
-  systemd.services.dann-web-tailscale-serve-443 = {
-    description = "Serve Dann's site on the tailnet over HTTPS port 443";
+  # ── publication: Caddy on the tailnet addresses, TLS for both names ─────────────────────────────────
+  # Replaces the `tailscale serve` mapping that owned :443 until 2026-12-20. Two names, two certificates:
+  #
+  #   * `domain` — Let's Encrypt via ACME **DNS-01** against Cloudflare. The token is a sops secret handed
+  #     to the ACME service as a systemd credential, never an environment variable on a command line.
+  #     (djbclark, 2026-12-19: reuse the existing token — it can edit several zones, which is why it is
+  #     recorded here rather than described as scoped.)
+  #   * `hostname` — the ts.net name keeps working, with the certificate Tailscale issues for it, copied
+  #     into a path Caddy can read.
+  #
+  # Both proxy to the same loopback backends the tailscale-serve mapping used: `/reach/intake` to the
+  # intake, everything else to the static server. `openFirewall = false` and an explicit `bind` matter:
+  # without them Caddy would listen on 0.0.0.0 and publish the site on the host's public address.
+  sops.secrets.CF_DNS_API_TOKEN = {
+    sopsFile = ./secrets/web.yaml;
+    mode = "0400";
+  };
+
+  security.acme = {
+    acceptTerms = true;
+    certs.${domain} = {
+      email = "technoeuphora@gmail.com";
+      dnsProvider = "cloudflare";
+      credentialFiles."CF_DNS_API_TOKEN_FILE" = config.sops.secrets.CF_DNS_API_TOKEN.path;
+      # Caddy runs as its own user and must be able to read the key; that is the only reason for the
+      # group, and `allowKeysForGroup` is what makes the key group-readable at all.
+      group = "caddy";
+      allowKeysForGroup = true;
+      reloadServices = [ "caddy.service" ];
+    };
+  };
+
+  # Tailscale's certificate for the ts.net name, in a form Caddy can read. Prefers what tailscaled has
+  # already fetched and falls back to asking Tailscale; a transient API failure must not take TLS down,
+  # because the site would then be unreachable at BOTH names.
+  systemd.services.dann-web-tsnet-cert = {
+    description = "Put the ts.net certificate where Caddy can read it";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "dann-web.service" "dann-intake.service" ];
-    after = [ "tailscaled.service" "dann-web.service" "dann-intake.service" ];
-    # BindsTo stops this unit when tailscaled stops; PartOf ALSO restarts it when tailscaled restarts, so the
-    # `serve` mapping is re-applied after a tailscale upgrade or daemon restart.
-    #
-    # MEASURED 2026-12-01, and it corrects what this comment first claimed: `tailscale serve` configuration
-    # is PERSISTED by tailscaled (in /var/lib/tailscale), so it survives a daemon restart on its own. After
-    # `systemctl restart tailscaled` both this mapping and paseo's (whose unit has BindsTo but no PartOf)
-    # were still served and both units were still active. So PartOf is cheap insurance for the case where
-    # the daemon's state is gone (a rebuild, a reset, a wiped state dir), NOT a fix for an observed outage.
-    # Do not re-derive "the mapping is lost on restart" from the unit file alone — it is not true here.
-    bindsTo = [ "tailscaled.service" ];
-    partOf = [ "tailscaled.service" ];
+    after = [ "tailscaled.service" ];
+    wants = [ "tailscaled.service" ];
+    before = [ "caddy.service" ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStartPre = "${pkgs.coreutils}/bin/timeout 120 ${pkgs.bash}/bin/sh -c "
-        + "'until ${pkgs.tailscale}/bin/tailscale status >/dev/null 2>&1; do sleep 1; done'";
-      # Two mappings on one HTTPS port: `/` is the static site, `/reach/intake` is the write-only intake.
-      # Verified after the fact rather than assumed — a unit that reports success while half of its work
-      # failed is the failure mode this repo keeps paying for. (Measured 2026-12-02: both mappings
-      # coexist; adding a path does not replace the root.)
-      ExecStart = "${pkgs.bash}/bin/sh -c "
-        + "'ts=${pkgs.tailscale}/bin/tailscale; "
-        + "for i in 1 2 3 4 5 6; do $ts serve --bg --https=443 http://127.0.0.1:${toString port} && break; sleep $i; done; "
-        + "for i in 1 2 3 4 5 6; do $ts serve --bg --https=443 --set-path=/reach/intake "
-        + "http://127.0.0.1:${toString intakePort} && break; sleep $i; done; "
-        + "$ts serve status | grep -q 'proxy http://127.0.0.1:${toString port}' "
-        + "&& $ts serve status | grep -q 'proxy http://127.0.0.1:${toString intakePort}' "
-        + "|| exit 1'";
-      ExecStop = "${pkgs.bash}/bin/sh -c "
-        + "'for i in 1 2 3 4 5 6; do ${pkgs.tailscale}/bin/tailscale serve --https=443 off "
-        + "&& exit 0; sleep $i; done; exit 1'";
+      Restart = "on-failure";
+      RestartSec = 10;
     };
+    script = ''
+      set -eu
+      install -d -m 0750 -o root -g caddy ${tsnetCertDir}
+      if ! ${pkgs.tailscale}/bin/tailscale cert \
+             --cert-file ${tsnetCertDir}/tsnet.crt \
+             --key-file ${tsnetCertDir}/tsnet.key ${hostname}; then
+        echo "tailscale cert failed; using the pair tailscaled already holds" >&2
+        install -m 0640 -o root -g caddy "/var/lib/tailscale/certs/${hostname}.crt" ${tsnetCertDir}/tsnet.crt
+        install -m 0640 -o root -g caddy "/var/lib/tailscale/certs/${hostname}.key" ${tsnetCertDir}/tsnet.key
+      fi
+      chown root:caddy ${tsnetCertDir}/tsnet.crt ${tsnetCertDir}/tsnet.key
+      chmod 0640 ${tsnetCertDir}/tsnet.crt ${tsnetCertDir}/tsnet.key
+    '';
+  };
+  systemd.timers.dann-web-tsnet-cert = {
+    description = "Weekly: refresh the ts.net certificate";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "weekly"; Persistent = true; RandomizedDelaySec = "2h"; };
+  };
+
+  services.caddy = {
+    enable = true;
+    # The site is tailnet-only: opening 80/443 would publish it on the host's public address.
+    openFirewall = false;
+    virtualHosts.${domain} = {
+      listenAddresses = tailnetAddrs;
+      useACMEHost = domain;
+      extraConfig = ''
+        @intake path /reach/intake
+        reverse_proxy @intake 127.0.0.1:${toString intakePort}
+        reverse_proxy 127.0.0.1:${toString port}
+      '';
+    };
+    virtualHosts.${hostname} = {
+      listenAddresses = tailnetAddrs;
+      extraConfig = ''
+        tls ${tsnetCertDir}/tsnet.crt ${tsnetCertDir}/tsnet.key
+        @intake path /reach/intake
+        reverse_proxy @intake 127.0.0.1:${toString intakePort}
+        reverse_proxy 127.0.0.1:${toString port}
+      '';
+    };
+  };
+
+  # Caddy binds a tailnet address, which does not exist until tailscaled has connected — so it retries
+  # rather than giving up at boot. (A unit that fails once and stays down is an outage nobody is paged
+  # about: `DANN_WEB_PAGE=seat`.)
+  systemd.services.caddy = {
+    after = [ "tailscaled.service" "dann-web-tsnet-cert.service" ];
+    wants = [ "dann-web-tsnet-cert.service" ];
+    serviceConfig = { Restart = "always"; RestartSec = 5; };
   };
 }
