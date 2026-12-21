@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
 # Seed Pi broker vault secrets from sops-rendered /run/secrets files (same values as Hermes pools).
 # Run on dann as a wheel user with passwordless sudo. Prints status only — never secret values.
+#
+# Usage: sync-pi-broker-secrets-from-sops.sh [--force]
+#   Default (--no-overwrite): skips keys that are already non-empty in the vault.
+#   --force: overwrites existing vault values from /run/secrets (still strips NAME= prefix).
 set -euo pipefail
+
+FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    --no-overwrite) FORCE=0 ;;
+    -h|--help)
+      echo "Usage: $0 [--force | --no-overwrite]"
+      exit 0
+      ;;
+    *)
+      echo "sync-pi-broker: unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
 
 REASON="${REASON:-sync-pi-broker-from-sops}"
 SOPS_DIR="${SOPS_DIR:-/run/secrets}"
@@ -21,9 +41,14 @@ NAMES=(
   OPENCODE_GO_API_KEY_TECHNOEUPHORA
 )
 
+is_set_in_vault() {
+  local name="$1"
+  sudo -k -n sudo-secretspec run --reason "$REASON" -- env -u "$name" sh -c '[ -n "${'"$name"':-}" ]' 2>/dev/null
+}
+
 add_if_missing() {
   local name="$1" desc="$2"
-  if sudo -k -n sudo-secretspec run --reason "$REASON" -- env -u "$name" sh -c '[ -n "${'"$name"':-}" ]' 2>/dev/null; then
+  if is_set_in_vault "$name"; then
     return 0
   fi
   sudo -k -n sudo-secretspec add "$name" --description "$desc" --optional --reason "$REASON" 2>/dev/null || true
@@ -46,6 +71,24 @@ mirror_manifest_if_drift() {
   fi
 }
 
+# Read a sops systemd EnvironmentFile (/run/secrets/<NAME> containing NAME=VALUE or bare VALUE)
+# and emit the bare value without trailing newline or surrounding matching quotes. Never logs values.
+extract_sops_value() {
+  local name="$1" src="$2"
+  sudo -k -n python3 -c '
+import pathlib, sys
+name, src = sys.argv[1], sys.argv[2]
+raw = pathlib.Path(src).read_text("utf-8").strip()
+prefix = f"{name}="
+val = raw[len(prefix):] if raw.startswith(prefix) else raw
+if len(val) >= 2 and val[0] == val[-1] and val[0] in ("\"", "\x27"):
+    val = val[1:-1]
+if not val:
+    sys.exit(1)
+sys.stdout.write(val)
+' "$name" "$src"
+}
+
 mirror_manifest_if_drift
 
 add_if_missing OPENCODE_GO_API_KEY_DJBCLARK "OpenCode Go djbclark (Pi go-accounts)"
@@ -53,15 +96,20 @@ add_if_missing OPENCODE_GO_API_KEY_DCLARKUS "OpenCode Go dclarkus (Pi go-account
 add_if_missing OPENCODE_GO_API_KEY_TECHNOEUPHORA "OpenCode Go techno-euphora (Pi go-accounts)"
 add_if_missing VENICE_API_KEY "Venice.ai (Pi venice)"
 
-ok=0 fail=0
+ok=0 skipped=0 fail=0
 for name in "${NAMES[@]}"; do
   src="${SOPS_DIR}/${name}"
+  if [[ "$FORCE" -eq 0 ]] && is_set_in_vault "$name"; then
+    echo "sync-pi-broker: KEEP $name (already set; pass --force to overwrite)"
+    ((skipped++)) || true
+    continue
+  fi
   if [[ ! -r "$src" ]] && ! sudo -k -n test -r "$src" 2>/dev/null; then
     echo "sync-pi-broker: SKIP $name (no $src)"
     ((fail++)) || true
     continue
   fi
-  if sudo -k -n sh -c "sudo-secretspec set '$name' --reason '$REASON'" < <(sudo -k -n cat "$src"); then
+  if extract_sops_value "$name" "$src" | sudo -k -n sudo-secretspec set "$name" --reason "$REASON"; then
     echo "sync-pi-broker: SET $name"
     ((ok++)) || true
   else
@@ -76,5 +124,5 @@ else
   echo "sync-pi-broker: template-check drift (vault may need nix deploy for declarations path)" >&2
 fi
 
-echo "sync-pi-broker: done ok=$ok fail=$fail"
+echo "sync-pi-broker: done ok=$ok skipped=$skipped fail=$fail"
 [[ "$fail" -eq 0 ]]
