@@ -43,7 +43,7 @@ NAMES=(
 
 is_set_in_vault() {
   local name="$1"
-  sudo -k -n sudo-secretspec run --reason "$REASON" -- env -u "$name" sh -c '[ -n "${'"$name"':-}" ]' 2>/dev/null
+  sudo -k -n sudo-secretspec run --reason "$REASON" -- sh -c '[ -n "${'"$name"':-}" ]' 2>/dev/null
 }
 
 add_if_missing() {
