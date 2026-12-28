@@ -40,6 +40,24 @@ let
   domain = "dann.technoeuphora.org";
   # Caddy binds THESE, never 0.0.0.0: the host has a public interface, and the site is tailnet-only.
   tailnetAddrs = [ "100.98.49.31" "fd7a:115c:a1e0::683a:3120" ];
+  waitTailnetAddrs = pkgs.writeShellScript "caddy-wait-tailnet-addrs" ''
+    for attempt in $("${pkgs.coreutils}/bin/seq" 120); do
+      addrs=$("${pkgs.iproute2}/bin/ip" -o addr show dev tailscale0 -tentative 2>/dev/null || true)
+      missing=()
+      for addr in ${lib.escapeShellArgs tailnetAddrs}; do
+        if ! "${pkgs.gnugrep}/bin/grep" -Fq " $addr/" <<< "$addrs"; then
+          missing+=("$addr")
+        fi
+      done
+      if (( ''${#missing[@]} == 0 )); then
+        exit 0
+      fi
+      "${pkgs.coreutils}/bin/sleep" 0.5
+    done
+
+    printf 'Timed out waiting for tailscale0 addresses: %s\n' "''${missing[*]}" >&2
+    exit 2
+  '';
   # Where the ts.net certificate is put in a form Caddy can read (Tailscale keeps its copy root-only).
   tsnetCertDir = "/var/lib/dann-web/tls";
 in
@@ -223,15 +241,13 @@ in
     };
   };
 
-  # Caddy binds a tailnet address, which does not exist until tailscaled has connected — so it retries
-  # rather than giving up at boot. (A unit that fails once and stays down is an outage nobody is paged
-  # about: `DANN_WEB_PAGE=seat`.)
+  # tailscaled can report started before tailscale0 has both addresses. ExecStartPre waits up to
+  # about 60 seconds for them and exits 2 on timeout so the module's Restart = "on-failure" retries.
+  # The module's RestartPreventExitStatus = 1 still suppresses retries when Caddy itself exits 1.
   systemd.services.caddy = {
     after = [ "tailscaled.service" "dann-web-tsnet-cert.service" "acme-${domain}.service" ];
     wants = [ "dann-web-tsnet-cert.service" "acme-${domain}.service" ];
-    # The module already sets `Restart = "always"`; defining it again is a conflicting definition and the
-    # build gate refused it (measured 2026-12-20, second attempt). Only the delay is forced, so a bind
-    # failure while tailscaled is still connecting backs off instead of spinning.
+    serviceConfig.ExecStartPre = [ "${waitTailnetAddrs}" ];
     serviceConfig.RestartSec = lib.mkForce 5;
   };
 }
