@@ -27,7 +27,8 @@ freely, but Dann's host facts, runbooks and diagnostics live here or in `site-pr
 ## Status
 
 **Migration done, 2026-10-28.** This repo is the deployed source for `dann.dclark.us`:
-`github:djbclark/site-dann/deploy-dann?dir=nixos#dann`. The host switched from
+`dann-config#dann`, resolved through `nix.registry.dann-config` to
+`git+https://github.com/djbclark/site-dann?ref=deploy-dann&dir=nixos`. The host switched from
 `site-djbclark` and now reports this repo's revision
 (`nixos-version --configuration-revision`). That repo's `deploy-dann` branch and `nixos/dann/`
 are **gone**, so there is no second tree for the host to fall back onto.
