@@ -279,14 +279,23 @@
 
   # The host builds its configuration from git, exactly like vps-primary: the flake in this
   # repo, on a promotion branch, applied by the 04:00 run or `systemctl start nixos-upgrade`.
+  # Use a registry name: the auto-upgrade module inserts the flake reference into
+  # its shell script without quoting, where the URL's "&" would split the command.
+  nix.registry.dann-config.to = {
+    type = "git";
+    url = "https://github.com/djbclark/site-dann";
+    ref = "deploy-dann";
+    dir = "nixos";
+  };
+
   system.autoUpgrade = {
     enable = true;
     operation = "switch";
-    # The host's own site, not djbclark's: this line is what makes site-dann the source of
-    # record after the 2026-10-28 split. It must name THIS repo; pointing it back at
+    # The host's own site, not djbclark's: the dann-config registry entry is what makes
+    # site-dann the source of record after the 2026-10-28 split. It must name THIS repo; pointing it back at
     # site-djbclark/deploy-dann would resurrect that repo's retirement trampoline and flip
     # the host between two configs on alternate nights.
-    flake = "github:djbclark/site-dann/deploy-dann?dir=nixos#dann";
+    flake = "dann-config#dann";
     upgrade = false;
     dates = "04:00";
     randomizedDelaySec = "45min";
