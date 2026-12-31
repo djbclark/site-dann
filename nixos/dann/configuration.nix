@@ -360,9 +360,9 @@
     # age is here so the operator (or a future session) can inspect or re-key without a nix shell.
     age
     sops
-    # rrsync (ships with rsync) is the read-only rsync server the bigmac backup-pull key is
-    # command-locked to at /run/current-system/sw/bin/rrsync — see the authorizedKeys entry below.
-    rsync
+    # rrsync (its own nixpkgs package — base rsync does not ship it) is the read-only rsync server
+    # the bigmac backup-pull key is command-locked to at /run/current-system/sw/bin/rrsync.
+    rrsync
   ];
 
   services.journald.extraConfig = "SystemMaxUse=200M";
