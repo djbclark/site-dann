@@ -358,10 +358,19 @@ in
           repository = "/var/backups/restic/dann-continuity";
           onCalendar = "*-*-* 04:00:00";
           # Entity continuity and non-secret host state. The staging directory is where the SQLite
-          # copy and the immutable drill file land; the two live paths are backed up in place.
+          # copy and the immutable drill file land; the live paths are backed up in place.
+          # 2026-12-31 coverage decision (Daniel's backup directive; lead Dann 14, correspondence-seat
+          # snapshot audit): the original two paths covered only .local/state — the seat registry,
+          # every seat's session transcripts, the entity inbox and the Hermes gateway state were
+          # NOT in any snapshot. All four are non-Nix-recreatable entity state and belong here;
+          # secret-bearing paths go to the vault scope below, not here.
           paths = [
             "/home/dann/.local/state/handoffs"
             "/home/dann/.local/state/bigteam"
+            "/home/dann/.paseo"
+            "/home/dann/.pi"
+            "/var/lib/dann-web"
+            "/var/lib/hermes"
           ];
           exclude = [
             "/var/lib/sops-nix/key.txt"
@@ -394,7 +403,14 @@ in
           onCalendar = "*-*-* 05:00:00";
           # Runtime-mutable credentials and the hash-chained audit ledger. Staged paths only: nothing
           # here is read live, and the vault directory itself is 0700 sudo-secretspec.
-          paths = [ ];
+          # 2026-12-31: the secret-bearing state joins the vault scope so the continuity/vault
+          # blast-radius split stays honest — provider-key envs (by name in ~/.config), the gh token,
+          # and the dann-web deploy/read/inbox SSH keys ride ONLY in the vault repo with its own
+          # password, never in the continuity copy the daily pull takes first.
+          paths = [
+            "/home/dann/.config"
+            "/home/dann/.ssh"
+          ];
           databases = [
             { source = "/var/lib/sudo-secretspec/secrets.db"; name = "secrets.db"; }
             { source = "/var/lib/sudo-secretspec/broker-audit.sqlite3"; name = "broker-audit.sqlite3"; }
@@ -404,6 +420,10 @@ in
             # A private copy of the declaration manifest: it is configuration, not a secret, and the
             # declaration half of a restore is useless without it.
             { source = "/var/lib/sudo-secretspec/secretspec.toml"; name = "secretspec.toml"; }
+          ];
+          exclude = [
+            # .config can pick up cache-like trees; nothing under them is configuration.
+            "**/.cache/**"
           ];
         };
       };
