@@ -245,11 +245,6 @@
       # in its own docstring; this line is what makes that promise structural rather than a matter of code
       # review. Added 2026-12-04 at djbclark's direction (he chose this over a names-only HTTP endpoint).
       "command=\"ls -1 /var/lib/dann-web/inbox\",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINBbcHYW/+/iL/b9D9PuBUuhH5/GA0LmimB9GZzO6HU0 dann-web-checks@vps-hub"
-      # The publishing key, same host, a different capability: replace the site's files from a tar stream and
-      # restart the server. That is the whole of what it can do — `command=` fixes the script, `restrict` removes
-      # pty, forwarding and sftp, and the script refuses a payload with no index.html and touches nothing outside
-      # /var/lib/dann-web/site. The alternative was a shell on the box that fronts the tailnet, for convenience.
-      "command=\"/etc/dann-web/deploy-site.sh\",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtTD+9kqVW5mD8fLKFyE0gSkI5qQZjJb6NNR6g402FN dann-web-deploy@vps-hub"
       # The reading key: print ONE message from the inbox, by name, and nothing else. The doorbell key lists
       # names; this one opens a letter. The script validates the name against the shape the intake writes,
       # allows only the `read/` prefix, and re-checks after resolution that the target is inside the inbox — so
