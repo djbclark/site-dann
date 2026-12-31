@@ -234,6 +234,14 @@
       # credential is the point — this key buys `defeat` nothing it does not already have, while
       # the reverse would let a root-equivalent VPS account read his entire home over sftp.
       "restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBdb2pAbzcgwKAPwi6pZ+4OluAbhXPN4/4pUEI3XauU7 defeat-pull@defeat.local"
+      # `bigmac` is the approved durable puller for the off-host backup copy (djbclark 2026-12-31,
+      # Daniel's backup directive via #520: defeat is interim, bigmac is the 24/7 AC Mac). Same
+      # direction as the defeat key — this host holds no credential that can reach the Mac — and a
+      # tighter command: rrsync read-only rooted at /var/backups/restic, source-pinned to bigmac's
+      # overlay address, so the key cannot read anything else or write at all. Supersedes the
+      # defeat-pull line above, which is kept until the bigmac pull is verified live (delete it in
+      # the verification commit, not this one).
+      "restrict,from=\"100.97.8.124\",command=\"/run/current-system/sw/bin/rrsync -ro /var/backups/restic\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJuMoI8JSJFNDx9xqwT4avncEw1c3pkxWVThsatLGUL8 bigmac-dann-backup-pull"
       # `vps-hub` runs the site's checks (dann-web-checks.timer, 2026-12-03): its liveness and cadence passes
       # need no access here at all — they only fetch the public URL — but the inbox doorbell has to see whether
       # a message is waiting, and ssh is the only read path the intake has by design.
@@ -352,6 +360,9 @@
     # age is here so the operator (or a future session) can inspect or re-key without a nix shell.
     age
     sops
+    # rrsync (ships with rsync) is the read-only rsync server the bigmac backup-pull key is
+    # command-locked to at /run/current-system/sw/bin/rrsync — see the authorizedKeys entry below.
+    rsync
   ];
 
   services.journald.extraConfig = "SystemMaxUse=200M";
